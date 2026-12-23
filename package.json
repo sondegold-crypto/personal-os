@@ -16,7 +16,9 @@
     "hono": "^4.9.7",
     "lucide-react": "^0.468.0",
     "react": "^19.1.1",
-    "react-dom": "^19.1.1"
+    "react-dom": "^19.1.1",
+    "pdfjs-dist": "^5.4.394",
+    "mammoth": "^1.11.0"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.13.12",
