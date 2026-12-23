@@ -7,119 +7,158 @@ type D1Statement = {
   bind(...values: unknown[]): D1Statement;
   all(): Promise<D1Rows>;
   run(): Promise<D1Result>;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
 };
 type D1Binding = { prepare(query: string): D1Statement };
 type AssetBinding = { fetch(request: Request): Promise<Response> };
 type Env = { DB: D1Binding; BETTER_AUTH_SECRET: string; ASSETS: AssetBinding };
 const app = new Hono<{ Bindings: Env }>();
-
-// Safe deployment diagnostic. Reports configuration state, never secret values.
-app.get('/api/health', async (c) => {
-  const secretConfigured = typeof c.env.BETTER_AUTH_SECRET === 'string' && c.env.BETTER_AUTH_SECRET.length >= 32;
-  try {
-    const { results } = await c.env.DB.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('user', 'session', 'account', 'verification', 'workspaces', 'tasks', 'daylogs')"
-    ).all();
-    const tables = results.map((row) => String(row.name));
-    const required = ['user', 'session', 'account', 'verification', 'workspaces', 'tasks', 'daylogs'];
-    const missingTables = required.filter((name) => !tables.includes(name));
-    return c.json({
-      ok: secretConfigured && missingTables.length === 0,
-      secretConfigured,
-      databaseConnected: true,
-      missingTables
-    });
-  } catch {
-    return c.json({
-      ok: false,
-      secretConfigured,
-      databaseConnected: false,
-      missingTables: ['database check failed']
-    }, 503);
-  }
-});
-
-app.on(['GET', 'POST'], '/api/auth/*', (c) => {
-  const auth = createAuth(c.env.DB, c.env.BETTER_AUTH_SECRET, new URL(c.req.url).origin);
-  return auth.handler(c.req.raw);
-});
+const statuses = ['not_started','in_progress','halfway','waiting','completed','cancelled'];
+const priorities = ['low','medium','high','urgent'];
 
 async function currentUser(c: any) {
   const auth = createAuth(c.env.DB, c.env.BETTER_AUTH_SECRET, new URL(c.req.url).origin);
   const session = await auth.api.getSession({ headers: c.req.raw.headers });
   return session?.user ?? null;
 }
+async function requireUser(c: any) {
+  const user = await currentUser(c);
+  if (!user) return null;
+  return user;
+}
+async function ownsWorkspace(c: any, userId: string, workspaceId: string) {
+  return c.env.DB.prepare('SELECT id FROM workspaces WHERE id = ? AND user_id = ?').bind(workspaceId,userId).first();
+}
 
-app.get('/api/me', async (c) => {
-  const user = await currentUser(c);
-  if (!user) return c.json({ user: null });
-  return c.json({ user: { id: user.id, name: user.name, email: user.email } });
+// Deployment diagnostic. Never returns secret values.
+app.get('/api/health', async (c) => {
+  const secretConfigured = typeof c.env.BETTER_AUTH_SECRET === 'string' && c.env.BETTER_AUTH_SECRET.length >= 32;
+  try {
+    const { results } = await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
+    const tables = results.map((r) => String(r.name));
+    const required = ['user','session','account','verification','workspaces','tasks','daylogs','workspace_categories','workspace_sections','workspace_records','projects','task_subtasks','task_dependencies','task_history','routines','routine_logs','notification_preferences'];
+    const missingTables = required.filter((name) => !tables.includes(name));
+    return c.json({ok:secretConfigured && missingTables.length===0,secretConfigured,databaseConnected:true,missingTables});
+  } catch {
+    return c.json({ok:false,secretConfigured,databaseConnected:false,missingTables:['database check failed']},503);
+  }
 });
-
-app.get('/api/workspaces', async (c) => {
-  const user = await currentUser(c);
-  if (!user) return c.json({ error: 'Unauthorized' }, 401);
-  const { results } = await c.env.DB.prepare('SELECT id, name, color FROM workspaces WHERE user_id = ? ORDER BY created_at').bind(user.id).all();
-  return c.json({ workspaces: results });
-});
-app.post('/api/workspaces', async (c) => {
-  const user = await currentUser(c);
-  if (!user) return c.json({ error: 'Unauthorized' }, 401);
-  const body = await c.req.json<{ name?: string; color?: string }>();
-  const name = body.name?.trim();
-  if (!name || name.length > 60) return c.json({ error: 'Enter a workspace name under 60 characters.' }, 400);
-  const id = crypto.randomUUID();
-  await c.env.DB.prepare('INSERT INTO workspaces (id, user_id, name, color) VALUES (?, ?, ?, ?)').bind(id, user.id, name, body.color || '#4A6444').run();
-  return c.json({ workspace: { id, name, color: body.color || '#4A6444' } }, 201);
-});
-app.get('/api/tasks', async (c) => {
-  const user = await currentUser(c);
-  if (!user) return c.json({ error: 'Unauthorized' }, 401);
-  const { results } = await c.env.DB.prepare('SELECT id, title, details, status, priority, planned_date, hard_deadline, workspace_id FROM tasks WHERE user_id = ? ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END, planned_date, created_at DESC').bind(user.id).all();
-  return c.json({ tasks: results });
-});
-app.post('/api/tasks', async (c) => {
-  const user = await currentUser(c);
-  if (!user) return c.json({ error: 'Unauthorized' }, 401);
-  const body = await c.req.json<{ title?: string; details?: string; plannedDate?: string; workspaceId?: string; priority?: string }>();
-  const title = body.title?.trim();
-  if (!title || title.length > 240) return c.json({ error: 'Enter a task title under 240 characters.' }, 400);
-  const id = crypto.randomUUID();
-  await c.env.DB.prepare('INSERT INTO tasks (id, user_id, title, details, planned_date, workspace_id, priority) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id, user.id, title, body.details || null, body.plannedDate || null, body.workspaceId || null, body.priority || 'medium').run();
-  return c.json({ task: { id, title, details: body.details || '', planned_date: body.plannedDate || null, workspace_id: body.workspaceId || null, status: 'not_started', priority: body.priority || 'medium' } }, 201);
-});
-app.patch('/api/tasks/:id', async (c) => {
-  const user = await currentUser(c);
-  if (!user) return c.json({ error: 'Unauthorized' }, 401);
-  const body = await c.req.json<{ status?: string; title?: string; plannedDate?: string | null }>();
-  const updates: string[] = []; const values: unknown[] = [];
-  if (body.status && ['not_started','in_progress','halfway','waiting','completed','cancelled'].includes(body.status)) { updates.push('status = ?'); values.push(body.status); }
-  if (typeof body.title === 'string' && body.title.trim()) { updates.push('title = ?'); values.push(body.title.trim().slice(0,240)); }
-  if (body.plannedDate !== undefined) { updates.push('planned_date = ?'); values.push(body.plannedDate); }
-  if (!updates.length) return c.json({ error: 'No valid changes supplied.' }, 400);
-  updates.push('updated_at = CURRENT_TIMESTAMP');
-  values.push(c.req.param('id'), user.id);
-  const result = await c.env.DB.prepare(`UPDATE tasks SET ${updates.join(', ')} WHERE id = ? AND user_id = ?`).bind(...values).run();
-  if (!result.meta.changes) return c.json({ error: 'Task not found.' }, 404);
-  return c.json({ ok: true });
-});
-app.delete('/api/tasks/:id', async (c) => {
-  const user = await currentUser(c);
-  if (!user) return c.json({ error: 'Unauthorized' }, 401);
-  await c.env.DB.prepare('DELETE FROM tasks WHERE id = ? AND user_id = ?').bind(c.req.param('id'), user.id).run();
-  return c.json({ ok: true });
-});
-app.post('/api/daylogs', async (c) => {
-  const user = await currentUser(c);
-  if (!user) return c.json({ error: 'Unauthorized' }, 401);
-  const body = await c.req.json<{ body?: string }>();
-  const entry = body.body?.trim();
-  if (!entry) return c.json({ error: 'Write or dictate what happened today.' }, 400);
-  const suggestions = entry.split(/[.!?\n]+/).map((line) => line.trim()).filter(Boolean).map((line) => ({ text: line, action: 'review', approved: false }));
-  const id = crypto.randomUUID();
-  await c.env.DB.prepare('INSERT INTO daylogs (id, user_id, body, suggestions_json) VALUES (?, ?, ?, ?)').bind(id, user.id, entry, JSON.stringify(suggestions)).run();
-  return c.json({ id, suggestions, message: 'Suggestions are drafts. Review and approve them before making task changes.' }, 201);
+app.on(['GET','POST'],'/api/auth/*',(c)=>
+  createAuth(c.env.DB,c.env.BETTER_AUTH_SECRET,new URL(c.req.url).origin).handler(c.req.raw)
+);
+app.get('/api/me',async(c)=>{
+  const user=await requireUser(c);
+  return c.json({user:user?{id:user.id,name:user.name,email:user.email}:null});
 });
 
-app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
+// Workspaces are independent containers for context, records, categories, projects and work.
+app.get('/api/workspaces',async(c)=>{
+  const user=await requireUser(c); if(!user)return c.json({error:'Unauthorized'},401);
+  const {results}=await c.env.DB.prepare('SELECT * FROM workspaces WHERE user_id=? ORDER BY created_at').bind(user.id).all();
+  return c.json({workspaces:results});
+});
+app.post('/api/workspaces',async(c)=>{
+  const user=await requireUser(c);if(!user)return c.json({error:'Unauthorized'},401);
+  const b=await c.req.json<any>();const name=String(b.name||'').trim();
+  if(!name||name.length>60)return c.json({error:'Enter a workspace name under 60 characters.'},400);
+  const id=crypto.randomUUID();const color=b.color||'#4A6444';
+  await c.env.DB.prepare('INSERT INTO workspaces(id,user_id,name,color,description,icon,timezone) VALUES(?,?,?,?,?,?,?)').bind(id,user.id,name,color,b.description||null,b.icon||'folder',b.timezone||'Africa/Lagos').run();
+  return c.json({workspace:{id,name,color,description:b.description||null}},201);
+});
+app.patch('/api/workspaces/:id',async(c)=>{
+  const user=await requireUser(c);if(!user)return c.json({error:'Unauthorized'},401);
+  const b=await c.req.json<any>();const fields:{[k:string]:string}={name:'name',description:'description',color:'color',icon:'icon'};
+  const sets:string[]=[];const vals:unknown[]=[];
+  for(const [key,col] of Object.entries(fields)){if(b[key]!==undefined){sets.push(col+'=?');vals.push(String(b[key]));}}
+  if(!sets.length)return c.json({error:'No changes supplied.'},400);
+  sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(c.req.param('id'),user.id);
+  const r=await c.env.DB.prepare(`UPDATE workspaces SET ${sets.join(',')} WHERE id=? AND user_id=?`).bind(...vals).run();
+  return r.meta.changes?c.json({ok:true}):c.json({error:'Workspace not found.'},404);
+});
+app.delete('/api/workspaces/:id',async(c)=>{
+  const user=await requireUser(c);if(!user)return c.json({error:'Unauthorized'},401);
+  await c.env.DB.prepare('DELETE FROM workspaces WHERE id=? AND user_id=?').bind(c.req.param('id'),user.id).run();return c.json({ok:true});
+});
+
+// Workspace categories
+app.get('/api/categories',async(c)=>{
+ const user=await requireUser(c);if(!user)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM workspace_categories WHERE user_id=? AND workspace_id=? ORDER BY name':'SELECT * FROM workspace_categories WHERE user_id=? ORDER BY name';
+ const {results}=await (wid?c.env.DB.prepare(q).bind(user.id,wid):c.env.DB.prepare(q).bind(user.id)).all();return c.json({categories:results});
+});
+app.post('/api/categories',async(c)=>{
+ const user=await requireUser(c);if(!user)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();
+ if(!b.workspaceId||!await ownsWorkspace(c,user.id,b.workspaceId))return c.json({error:'Choose a valid workspace.'},400);
+ const name=String(b.name||'').trim();if(!name)return c.json({error:'Category name is required.'},400);
+ const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO workspace_categories(id,user_id,workspace_id,name,color) VALUES(?,?,?,?,?)').bind(id,user.id,b.workspaceId,name,b.color||'#7E9675').run();return c.json({category:{id,name,workspace_id:b.workspaceId,color:b.color||'#7E9675'}},201);
+});
+app.delete('/api/categories/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM workspace_categories WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
+
+// Workspace sections and records
+app.get('/api/workspaces/:id/sections',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);if(!await ownsWorkspace(c,u.id,c.req.param('id')))return c.json({error:'Not found'},404);
+ const {results}=await c.env.DB.prepare('SELECT * FROM workspace_sections WHERE user_id=? AND workspace_id=? ORDER BY sort_order,created_at').bind(u.id,c.req.param('id')).all();return c.json({sections:results});
+});
+app.post('/api/workspaces/:id/sections',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.param('id');if(!await ownsWorkspace(c,u.id,wid))return c.json({error:'Not found'},404);
+ const b=await c.req.json<any>();const name=String(b.name||'').trim();if(!name)return c.json({error:'Section name is required.'},400);
+ const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO workspace_sections(id,user_id,workspace_id,name,description,section_type,content) VALUES(?,?,?,?,?,?,?)').bind(id,u.id,wid,name,b.description||null,b.sectionType||'custom',b.content||null).run();return c.json({section:{id,name,workspace_id:wid}},201);
+});
+app.get('/api/workspaces/:id/records',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const {results}=await c.env.DB.prepare('SELECT * FROM workspace_records WHERE user_id=? AND workspace_id=? ORDER BY updated_at DESC').bind(u.id,c.req.param('id')).all();return c.json({records:results});
+});
+app.post('/api/workspaces/:id/records',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.param('id');if(!await ownsWorkspace(c,u.id,wid))return c.json({error:'Not found'},404);
+ const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title)return c.json({error:'Title is required.'},400);
+ const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO workspace_records(id,user_id,workspace_id,section_id,title,body,record_type,tags) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,wid,b.sectionId||null,title,b.body||null,b.recordType||'note',JSON.stringify(b.tags||[])).run();return c.json({record:{id,title,body:b.body||'',record_type:b.recordType||'note'}},201);
+});
+app.delete('/api/records/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM workspace_records WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
+
+// Projects
+app.get('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM projects WHERE user_id=? AND workspace_id=? ORDER BY created_at DESC':'SELECT * FROM projects WHERE user_id=? ORDER BY created_at DESC';const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({projects:results});});
+app.post('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title)return c.json({error:'Project title is required.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status,start_date,target_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,b.description||null,b.status||'active',b.startDate||null,b.targetDate||null).run();return c.json({project:{id,title,workspace_id:b.workspaceId||null,status:b.status||'active'}},201);});
+
+// Full task system. Recurrence metadata is stored on the series template; occurrences remain separate records.
+app.get('/api/tasks',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM tasks WHERE user_id=? AND workspace_id=? ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time,created_at DESC':'SELECT * FROM tasks WHERE user_id=? ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time,created_at DESC';
+ const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({tasks:results});
+});
+app.post('/api/tasks',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title||title.length>240)return c.json({error:'Enter a task title under 240 characters.'},400);
+ if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
+ const id=crypto.randomUUID();const vals=[id,u.id,b.workspaceId||null,title,b.details||null,b.status||'not_started',priorities.includes(b.priority)?b.priority:'medium',b.plannedDate||null,b.hardDeadline||null,b.categoryId||null,b.projectId||null,b.startTime||null,b.endTime||null,b.durationMinutes||null,b.recurrenceFrequency||null,Math.max(1,Number(b.recurrenceInterval)||1),JSON.stringify(b.recurrenceDays||[]),b.recurrenceEnd||null,b.reminderMinutes??null,b.notes||null,b.occurrenceDate||null,b.templateId||null];
+ await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,hard_deadline,category_id,project_id,start_time,end_time,duration_minutes,recurrence_frequency,recurrence_interval,recurrence_days,recurrence_end,reminder_minutes,notes,occurrence_date,template_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(...vals).run();
+ await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();
+ return c.json({task:{id,title,status:b.status||'not_started'}},201);
+});
+app.patch('/api/tasks/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const id=c.req.param('id');const old=await c.env.DB.prepare('SELECT * FROM tasks WHERE id=? AND user_id=?').bind(id,u.id).first<any>();if(!old)return c.json({error:'Task not found.'},404);
+ const b=await c.req.json<any>();const map:{[k:string]:string}={title:'title',details:'details',status:'status',priority:'priority',plannedDate:'planned_date',hardDeadline:'hard_deadline',categoryId:'category_id',projectId:'project_id',startTime:'start_time',endTime:'end_time',durationMinutes:'duration_minutes',recurrenceFrequency:'recurrence_frequency',recurrenceInterval:'recurrence_interval',recurrenceDays:'recurrence_days',recurrenceEnd:'recurrence_end',reminderMinutes:'reminder_minutes',notes:'notes'};
+ const sets:string[]=[];const vals:unknown[]=[];
+ for(const [key,col] of Object.entries(map)){if(b[key]!==undefined){let value=b[key];if(key==='status'&&!statuses.includes(value))continue;if(key==='priority'&&!priorities.includes(value))continue;if(key==='recurrenceDays')value=JSON.stringify(value||[]);sets.push(col+'=?');vals.push(value);}}
+ if(!sets.length)return c.json({error:'No valid changes supplied.'},400);
+ for(const key of ['plannedDate','status'])if(b[key]!==undefined){const col=key==='plannedDate'?'planned_date':'status';const before=old[col]??null;const after=b[key]??null;if(before!==after)await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,key==='plannedDate'?'rescheduled':'status_changed',String(before??''),String(after??'')).run();}
+ if(b.status==='completed')sets.push("completed_at=CURRENT_TIMESTAMP");else if(b.status&&b.status!=='completed')sets.push('completed_at=NULL');
+ sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,u.id);await c.env.DB.prepare(`UPDATE tasks SET ${sets.join(',')} WHERE id=? AND user_id=?`).bind(...vals).run();return c.json({ok:true});
+});
+app.delete('/api/tasks/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM tasks WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
+app.get('/api/tasks/:id/subtasks',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const {results}=await c.env.DB.prepare('SELECT * FROM task_subtasks WHERE user_id=? AND task_id=? ORDER BY sort_order,created_at').bind(u.id,c.req.param('id')).all();return c.json({subtasks:results});});
+app.post('/api/tasks/:id/subtasks',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const tid=c.req.param('id');if(!await c.env.DB.prepare('SELECT id FROM tasks WHERE id=? AND user_id=?').bind(tid,u.id).first())return c.json({error:'Task not found'},404);const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title)return c.json({error:'Subtask title required'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO task_subtasks(id,user_id,task_id,title,planned_date,duration_minutes,sort_order) VALUES(?,?,?,?,?,?,?)').bind(id,u.id,tid,title,b.plannedDate||null,b.durationMinutes||null,Number(b.sortOrder)||0).run();return c.json({subtask:{id,title,status:'not_started'}},201);});
+app.patch('/api/subtasks/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const sets:string[]=[];const vals:unknown[]=[];if(b.title!==undefined){sets.push('title=?');vals.push(String(b.title));}if(b.status!==undefined&&statuses.includes(b.status)){sets.push('status=?');vals.push(b.status);}if(b.plannedDate!==undefined){sets.push('planned_date=?');vals.push(b.plannedDate);}if(!sets.length)return c.json({error:'No changes'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(c.req.param('id'),u.id);await c.env.DB.prepare(`UPDATE task_subtasks SET ${sets.join(',')} WHERE id=? AND user_id=?`).bind(...vals).run();return c.json({ok:true});});
+app.delete('/api/subtasks/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM task_subtasks WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
+
+// Routines and check-in history
+app.get('/api/routines',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM routines WHERE user_id=? AND workspace_id=? ORDER BY active DESC,title':'SELECT * FROM routines WHERE user_id=? ORDER BY active DESC,title';const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({routines:results});});
+app.post('/api/routines',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title)return c.json({error:'Routine name is required.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,category_id,title,description,frequency,interval_value,weekdays,start_date,end_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,b.categoryId||null,title,b.description||null,b.frequency||'daily',Math.max(1,Number(b.intervalValue)||1),JSON.stringify(b.weekdays||[]),b.startDate||new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),b.endDate||null,b.scheduledTime||null,b.durationMinutes||null,b.reminderMinutes??null).run();return c.json({routine:{id,title}},201);});
+app.patch('/api/routines/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const map:{[k:string]:string}={title:'title',description:'description',frequency:'frequency',intervalValue:'interval_value',weekdays:'weekdays',scheduledTime:'scheduled_time',durationMinutes:'duration_minutes',reminderMinutes:'reminder_minutes',active:'active',endDate:'end_date'};const sets:string[]=[];const vals:unknown[]=[];for(const [k,col] of Object.entries(map)){if(b[k]!==undefined){sets.push(col+'=?');vals.push(k==='weekdays'?JSON.stringify(b[k]):k==='active'?(b[k]?1:0):b[k]);}}if(!sets.length)return c.json({error:'No changes'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(c.req.param('id'),u.id);await c.env.DB.prepare(`UPDATE routines SET ${sets.join(',')} WHERE id=? AND user_id=?`).bind(...vals).run();return c.json({ok:true});});
+app.post('/api/routines/:id/check-in',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const date=b.date||new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'});const status=b.status||'completed';if(!['completed','partial','missed','skipped'].includes(status))return c.json({error:'Invalid check-in status'},400);await c.env.DB.prepare('INSERT INTO routine_logs(id,user_id,routine_id,log_date,status,note,completed_at) SELECT ?,?,?,?, ?,?,CASE WHEN ?="completed" THEN CURRENT_TIMESTAMP ELSE NULL END WHERE EXISTS(SELECT 1 FROM routines WHERE id=? AND user_id=?) ON CONFLICT(routine_id,log_date) DO UPDATE SET status=excluded.status,note=excluded.note,completed_at=excluded.completed_at').bind(crypto.randomUUID(),u.id,c.req.param('id'),date,status,b.note||null,status,c.req.param('id'),u.id).run();return c.json({ok:true,date,status});});
+app.get('/api/routine-logs',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const from=c.req.query('from')||'0000-01-01';const to=c.req.query('to')||'9999-12-31';const {results}=await c.env.DB.prepare('SELECT * FROM routine_logs WHERE user_id=? AND log_date BETWEEN ? AND ? ORDER BY log_date DESC').bind(u.id,from,to).all();return c.json({logs:results});});
+
+// Notification preferences are saved now. Delivery providers and scheduled dispatch are a separate integration stage.
+app.get('/api/notification-preferences',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);let row=await c.env.DB.prepare('SELECT * FROM notification_preferences WHERE user_id=?').bind(u.id).first();if(!row){await c.env.DB.prepare('INSERT INTO notification_preferences(user_id) VALUES(?)').bind(u.id).run();row=await c.env.DB.prepare('SELECT * FROM notification_preferences WHERE user_id=?').bind(u.id).first();}return c.json({preferences:row});});
+app.put('/api/notification-preferences',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const fields:{[k:string]:string}={timezone:'timezone',dailyScheduleTime:'daily_schedule_time',pushEnabled:'push_enabled',emailEnabled:'email_enabled',whatsappEnabled:'whatsapp_enabled',dailyScheduleEnabled:'daily_schedule_enabled',quietHoursEnabled:'quiet_hours_enabled',quietStart:'quiet_start',quietEnd:'quiet_end',defaultReminderMinutes:'default_reminder_minutes'};const sets:string[]=[];const vals:unknown[]=[];for(const [k,col] of Object.entries(fields)){if(b[k]!==undefined){sets.push(col+'=?');vals.push(typeof b[k]==='boolean'?(b[k]?1:0):b[k]);}}if(!sets.length)return c.json({error:'No changes'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(u.id);await c.env.DB.prepare(`INSERT INTO notification_preferences(user_id) VALUES(?) ON CONFLICT(user_id) DO NOTHING`).bind(u.id).run();await c.env.DB.prepare(`UPDATE notification_preferences SET ${sets.join(',')} WHERE user_id=?`).bind(...vals).run();return c.json({ok:true});});
+
+app.post('/api/daylogs',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const entry=String(b.body||'').trim();if(!entry)return c.json({error:'Write or dictate what happened today.'},400);const suggestions=entry.split(/[.!?\\n]+/).map((line:string)=>line.trim()).filter(Boolean).map((line:string)=>({text:line,action:'review',approved:false}));const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO daylogs(id,user_id,body,suggestions_json) VALUES(?,?,?,?)').bind(id,u.id,entry,JSON.stringify(suggestions)).run();return c.json({id,suggestions,message:'Suggestions are drafts. Review and approve them before making task changes.'},201);});
+
+app.all('*',(c)=>c.env.ASSETS.fetch(c.req.raw));
 export default app;
