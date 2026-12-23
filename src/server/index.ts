@@ -249,26 +249,29 @@ app.post('/api/context/suggestions',async(c)=>{
  const weekdayMap:any={monday:0,tuesday:1,wednesday:2,thursday:3,friday:4,saturday:5,sunday:6,mon:0,tue:1,wed:2,thu:3,fri:4,sat:5,sun:6};
  for(const line of lines){
   const lower=line.toLowerCase();
-  const isRoutine=/\b(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|twice a week|three times a week|monthly|every month|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)|routine|regularly)\b/.test(lower);
+  const isRoutine=/\b(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|twice a week|twice weekly|three times a week|monthly|every month|weekdays|every weekday|on weekdays|every other day|every \\d+ days|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)|routine|regularly)\\b/.test(lower);
   const isProject=/\b(long.term goal|goal|aim to|work towards|build|launch|develop|establish|complete a project)\b/.test(lower);
   const isAction=/\b(need to|must|should|plan to|planned to|remember to|follow up|prepare|submit|finish|complete|attend|call|send|write|create|review|study|practise|practice|register|pay|buy|book|deliver|meet)\b/.test(lower);
   if(!isRoutine&&!isProject&&!isAction)continue;
   let kind=isRoutine?'routine':isProject?'project':'task';
   let frequency='daily',intervalValue=1,weekdays:number[]=[];
   if(/monthly|every month/.test(lower))frequency='monthly';
-  else if(/weekly|every week|twice a week|three times a week|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)/.test(lower))frequency='weekly';
+  else if(/weekly|every week|twice a week|twice weekly|three times a week|weekdays|every weekday|on weekdays|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)/.test(lower))frequency='weekly';
+  if(/every other day/.test(lower)){frequency='custom';intervalValue=2;}
+  const everyDays=lower.match(/every (\\d+) days?/);if(everyDays){frequency='custom';intervalValue=Math.max(1,Number(everyDays[1])||1);}
+  if(/weekdays|every weekday|on weekdays/.test(lower))weekdays=[0,1,2,3,4];
   else if(/every evening|each evening/.test(lower))frequency='daily';
   else if(/every day|daily|each day|every morning|each morning/.test(lower))frequency='daily';
   const dayMatches=lower.match(/monday|tuesday|wednesday|thursday|friday|saturday|sunday|\bmon\b|\btue\b|\bwed\b|\bthu\b|\bfri\b|\bsat\b|\bsun\b/g)||[];
   weekdays=[...new Set(dayMatches.map((d:string)=>weekdayMap[d]))];
-  if(/twice a week/.test(lower))intervalValue=1;
+  if(/twice a week|twice weekly|three times a week/.test(lower))intervalValue=1;
   const timeMatch=lower.match(/\b(?:at\s*)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/);
   let scheduledTime:string|null=null;
   if(timeMatch){let h=Number(timeMatch[1])%12;if(timeMatch[3]==='pm')h+=12;scheduledTime=String(h).padStart(2,'0')+':'+String(timeMatch[2]||'00').padStart(2,'0');}
   const durationMatch=lower.match(/\b(\d{1,3})\s*(minutes?|mins?|hours?|hrs?)\b/);
   const durationMinutes=durationMatch?Number(durationMatch[1])*(/hour|hr/.test(durationMatch[2])?60:1):null;
   let title=line.replace(/^\s*(i want to|i need to|i should|i must|i plan to|my goal is to|my routine is to)\s*/i,'').trim();
-  title=title.replace(/\s+(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|monthly|every month|regularly|twice a week|three times a week|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday).*)$/i,'').trim();
+  title=title.replace(/\s+(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|monthly|every month|regularly|twice a week|twice weekly|three times a week|weekdays|every weekday|on weekdays|every other day|every \\d+ days|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday).*)$/i,'').trim();
   if(title.length<4)title=line;
   const key=kind+':'+title.toLowerCase();if(seen.has(key))continue;seen.add(key);
   suggestions.push({id:crypto.randomUUID(),title:title.slice(0,180),kind,selected:true,description:line,frequency,intervalValue,weekdays,scheduledTime,durationMinutes});
@@ -309,7 +312,7 @@ app.post('/api/ask',async(c)=>{
   c.env.DB.prepare("SELECT title,body,updated_at,CASE WHEN workspace_id IS NULL THEN 'personal' ELSE 'workspace' END AS context_scope FROM context_entries WHERE user_id=?"+(wid?" AND (workspace_id IS NULL OR workspace_id=?)":"")+" AND ("+where(['title','body'])+") ORDER BY updated_at DESC LIMIT 20").bind(...scopedValues,...values(['title','body'])).all(),
   c.env.DB.prepare("SELECT title,body,record_type,updated_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" AND ("+where(['title','body'])+") ORDER BY updated_at DESC LIMIT 15").bind(...(wid?[u.id,wid]:[u.id]),...values(['title','body'])).all(),
   c.env.DB.prepare("SELECT title,description,frequency,weekdays,scheduled_time,active,updated_at,workspace_id FROM routines WHERE user_id=?"+workspaceScope+" AND ("+where(['title','description'])+") ORDER BY active DESC,title LIMIT 15").bind(...scopedValues,...values(['title','description'])).all(),
-  c.env.DB.prepare("SELECT title,description,status,target_date,updated_at,workspace_id FROM projects WHERE user_id=?"+workspaceScope+" AND ("+where(['title','description'])+") ORDER BY updated_at DESC LIMIT 15").bind(...scopedValues,...values(['title','description'])).all()
+  c.env.DB.prepare("SELECT title,description,status,target_date,created_at,workspace_id FROM projects WHERE user_id=?"+workspaceScope+" AND ("+where(['title','description'])+") ORDER BY created_at DESC LIMIT 15").bind(...scopedValues,...values(['title','description'])).all()
  ]);
  const results={tasks:tasks.results,daylogs:logs.results,context:contexts.results,records:records.results,routines:routines.results,projects:projects.results};
  const count=Object.values(results).reduce((n:any,items:any)=>n+items.length,0);
