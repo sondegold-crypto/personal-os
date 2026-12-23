@@ -210,5 +210,69 @@ app.put('/api/notification-preferences',async(c)=>{const u=await requireUser(c);
 
 app.post('/api/daylogs',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const entry=String(b.body||'').trim();if(!entry)return c.json({error:'Write or dictate what happened today.'},400);const suggestions=entry.split(/[.!?\\n]+/).map((line:string)=>line.trim()).filter(Boolean).map((line:string)=>({text:line,action:'review',approved:false}));const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO daylogs(id,user_id,body,suggestions_json) VALUES(?,?,?,?)').bind(id,u.id,entry,JSON.stringify(suggestions)).run();return c.json({id,suggestions,message:'Suggestions are drafts. Review and approve them before making task changes.'},201);});
 
+
+/* Personal and workspace context */
+app.get('/api/context',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.query('workspaceId');
+ const q=wid?'SELECT * FROM context_entries WHERE user_id=? AND workspace_id=? ORDER BY updated_at DESC':'SELECT * FROM context_entries WHERE user_id=? AND workspace_id IS NULL ORDER BY updated_at DESC';
+ const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();
+ return c.json({entries:results});
+});
+app.post('/api/context',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>();const title=String(b.title||'').trim();const body=String(b.body||'').trim();
+ if(!title||!body)return c.json({error:'Add a title and some context first.'},400);
+ if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
+ const id=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type) VALUES(?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,body,b.entryType||'context').run();
+ return c.json({entry:{id,title,body,workspace_id:b.workspaceId||null,entry_type:b.entryType||'context'}},201);
+});
+app.patch('/api/context/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();
+ const title=String(b.title||'').trim(),body=String(b.body||'').trim();if(!title||!body)return c.json({error:'Title and context are required.'},400);
+ const r=await c.env.DB.prepare('UPDATE context_entries SET title=?,body=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(title,body,c.req.param('id'),u.id).run();
+ return r.meta.changes?c.json({ok:true}):c.json({error:'Context entry not found.'},404);
+});
+app.delete('/api/context/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM context_entries WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
+app.post('/api/context/suggestions',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const body=String(b.body||'').trim();if(!body)return c.json({error:'Add context to analyse.'},400);
+ if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
+ const lines=body.split(/[\\n.!?;]+/).map((x:string)=>x.trim()).filter((x:string)=>x.length>8);
+ const suggestions=lines.slice(0,30).map((line:string)=>{
+  const lower=line.toLowerCase();
+  const routine=/every day|daily|each morning|every morning|every week|weekly|every sunday|every monday|every month|monthly|regularly|twice a week/.test(lower);
+  const project=/want to|aim to|goal|build|improve|learn|launch|prepare for|work towards/.test(lower);
+  return {id:crypto.randomUUID(),title:line.replace(/^(i want to|i need to|i should|i must|my goal is to)\\s*/i,''),kind:routine?'routine':project?'project':'task',selected:true,description:line};
+ });
+ return c.json({suggestions});
+});
+app.post('/api/context/suggestions/implement',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions:[];
+ if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
+ let created=0;
+ for(const item of items){const title=String(item.title||'').trim();if(!title)continue;const id=crypto.randomUUID();
+  if(item.kind==='routine'){await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,item.frequency||'daily',1,'[]',new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'})).run();}
+  else if(item.kind==='project'){await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'active').run();}
+  else {await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'not_started','medium',item.plannedDate||null).run();await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();}
+  created++;
+ }
+ return c.json({ok:true,created});
+});
+app.post('/api/ask',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const question=String(b.question||'').trim();if(!question)return c.json({error:'Ask a question first.'},400);
+ const wid=b.workspaceId||null;if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
+ const like='%'+question.split(/\\s+/).filter(x=>x.length>2).slice(0,7).join('%')+'%';
+ const scope=wid?' AND workspace_id=?':'';
+ const bind=wid?[u.id,wid,like]:[u.id,like];
+ const [tasks,logs,contexts,records]=await Promise.all([
+  c.env.DB.prepare("SELECT title,status,planned_date,hard_deadline,updated_at FROM tasks WHERE user_id=?"+scope+" AND (title LIKE ? OR details LIKE ? OR notes LIKE ?) ORDER BY updated_at DESC LIMIT 12").bind(...(wid?[u.id,wid,like,like,like]:[u.id,like,like,like])).all(),
+  c.env.DB.prepare("SELECT body,created_at FROM daylogs WHERE user_id=? AND body LIKE ? ORDER BY created_at DESC LIMIT 8").bind(u.id,like).all(),
+  c.env.DB.prepare("SELECT title,body,updated_at FROM context_entries WHERE user_id=?"+scope+" AND (title LIKE ? OR body LIKE ?) ORDER BY updated_at DESC LIMIT 10").bind(...(wid?[u.id,wid,like,like]:[u.id,like,like])).all(),
+  c.env.DB.prepare("SELECT title,body,record_type,updated_at FROM workspace_records WHERE user_id=?"+scope+" AND (title LIKE ? OR body LIKE ?) ORDER BY updated_at DESC LIMIT 10").bind(...(wid?[u.id,wid,like,like]:[u.id,like,like])).all()
+ ]);
+ return c.json({question,results:{tasks:tasks.results,daylogs:logs.results,context:contexts.results,records:records.results},message:tasks.results.length||logs.results.length||contexts.results.length||records.results.length?'I found matching records. Check their dates and statuses below.':'I could not find a matching record. That does not prove it did not happen, it means Personal OS has no matching record yet.'});
+});
+
 app.all('*',(c)=>c.env.ASSETS.fetch(c.req.raw));
 export default app;
