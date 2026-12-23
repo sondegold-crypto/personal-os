@@ -105,3 +105,36 @@
 @media(max-width:650px){.workspace-metrics{gap:8px}.workspace-metrics>.panel{padding:13px}.workspace-metrics strong{font-size:23px}.workspace-suggestion{grid-template-columns:1fr}.context-suggestion{grid-template-columns:auto 1fr}.context-suggestion>select{grid-column:2}.context-suggestion>p{grid-column:1/-1}.routine-suggestion-fields{grid-column:1/-1}}
 
 .calendar-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.calendar-legend{display:flex;gap:16px;flex-wrap:wrap;margin:4px 0 18px;color:var(--muted,#777);font-size:12px}.calendar-legend span{display:flex;align-items:center;gap:6px}.calendar-legend i{width:9px;height:9px;border-radius:3px;display:inline-block}.legend-task{background:#4A6444}.legend-routine{background:#C6A66B}.legend-deadline{background:#B45B4B}.legend-project{background:#6479A3}.calendar-deadline,.calendar-project{display:block;margin-top:4px;padding:4px 6px;border-radius:5px;font-size:10px;line-height:1.3;cursor:pointer}.calendar-deadline{background:#f8e7e3;color:#8b4035}.calendar-project{background:#e8edf7;color:#435a88}.calendar-event{cursor:grab}.calendar-event:active{cursor:grabbing}.activity-timeline{display:flex;flex-direction:column;gap:0;margin-top:18px}.activity-item{display:flex;gap:13px;position:relative;padding:0 0 22px 4px}.activity-item:not(:last-child):before{content:'';position:absolute;left:8px;top:13px;bottom:0;width:1px;background:var(--border,#e6e6e6)}.activity-dot{width:9px;height:9px;border-radius:50%;background:#4A6444;margin-top:5px;flex:none;z-index:1}.activity-item p{margin:4px 0;color:var(--muted,#777);font-size:13px}.activity-item small{font-size:11px;color:var(--muted,#888)}
+
+
+.project-manager,.goals-manager{display:flex;flex-direction:column;gap:18px}
+.project-layout{display:grid;grid-template-columns:minmax(220px,.72fr) minmax(0,1.6fr);gap:16px;align-items:start}
+.project-list,.project-detail{display:flex;flex-direction:column;gap:12px;min-width:0}
+.project-list-card{display:flex;flex-direction:column;align-items:flex-start;gap:8px;text-align:left;width:100%;cursor:pointer;color:inherit}
+.project-list-card.selected{border-color:var(--accent,#4A6444);box-shadow:0 0 0 1px var(--accent,#4A6444)}
+.project-list-card strong{font-size:15px}
+.project-list-card small,.milestone-row small,.linked-task-row small,.project-update-entry small{color:var(--muted,#777);font-size:12px}
+.project-create,.goal-form{display:flex;flex-direction:column;gap:13px}
+.project-overview h2{margin:5px 0}
+.project-meta{display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--muted,#777)}
+.project-progress{margin-top:20px}
+.progress-track{height:8px;border-radius:20px;background:var(--surface-muted,#e9e9e4);overflow:hidden;margin:9px 0}
+.progress-track span{display:block;height:100%;border-radius:20px;background:var(--accent,#4A6444)}
+.project-edit-fields{display:flex;flex-direction:column;gap:12px}
+.milestone-row,.linked-task-row{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--border,#e7e7e2)}
+.milestone-row>div,.linked-task-row>div{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px}
+.milestone-row select,.goal-card-footer select{max-width:145px}
+.milestone-form{display:grid;grid-template-columns:minmax(0,1fr) 145px auto;gap:8px;margin-top:14px}
+.project-update-form{display:flex;flex-direction:column;gap:9px}
+.project-update-entry{padding:14px 0;border-top:1px solid var(--border,#e7e7e2);display:flex;flex-direction:column;gap:6px}
+.project-update-entry p{white-space:pre-wrap;margin:0}
+.goals-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.goal-card{display:flex;flex-direction:column;gap:10px;min-width:0}
+.goal-card h2{margin:5px 0;font-size:18px}
+.goal-progress-edit{display:flex;justify-content:space-between;align-items:end;gap:12px}
+.goal-progress-edit label{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted,#777)}
+.goal-progress-edit input{width:110px}
+.goal-card-footer{display:flex;justify-content:flex-end}
+.form-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:760px){.project-layout{grid-template-columns:1fr}.project-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.milestone-form{grid-template-columns:1fr 1fr}.milestone-form button{grid-column:1/-1}.form-three{grid-template-columns:1fr}.goal-progress-edit{align-items:flex-start;flex-direction:column}}
+@media(max-width:480px){.project-list{grid-template-columns:1fr}.milestone-form{grid-template-columns:1fr}}
