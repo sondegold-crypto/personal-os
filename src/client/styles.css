@@ -45,3 +45,13 @@
 .settings-form>label:not(.check-setting){max-width:330px}
 .settings-form .form-two{max-width:500px}
 @media(max-width:650px){.form-three{grid-template-columns:1fr 1fr}.calendar-controls{flex-wrap:wrap}.calendar-cell{min-height:76px;padding:3px}.calendar-event{font-size:7px;padding:3px}.calendar-weekday{font-size:8px;padding:7px 2px}.records-list{grid-template-columns:1fr}.workspace-tabs{margin-right:-17px}.task-action{display:none}.calendar-controls .secondary-button{padding:7px 9px}}
+
+.calendar-focused{grid-template-columns:repeat(7,minmax(0,1fr))}
+.calendar-focused .calendar-cell{min-height:220px}
+.calendar-focused:has(.calendar-weekday:only-child){grid-template-columns:minmax(0,1fr)}
+.calendar-focused:has(.calendar-weekday:only-child) .calendar-cell{min-height:260px}
+.calendar-empty{display:block;color:#b2b7ad;font-size:8px;margin-top:6px}
+.history-row{display:grid;gap:3px;padding:9px 0;border-bottom:1px solid #efefe9}
+.history-row strong{font-size:10px;text-transform:capitalize}
+.history-row span,.history-row small{font-size:9px;color:#8b9386}
+@media(max-width:650px){.calendar-focused .calendar-cell{min-height:120px}.calendar-focused:has(.calendar-weekday:only-child) .calendar-cell{min-height:180px}}
