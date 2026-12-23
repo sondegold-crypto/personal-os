@@ -295,7 +295,7 @@ app.post('/api/context/suggestions',async(c)=>{
  const {results:stored}=await (wid
   ?c.env.DB.prepare("SELECT title,body FROM context_entries WHERE user_id=? AND (workspace_id IS NULL OR workspace_id=?) ORDER BY updated_at DESC").bind(u.id,wid).all()
   :c.env.DB.prepare("SELECT title,body FROM context_entries WHERE user_id=? AND workspace_id IS NULL ORDER BY updated_at DESC").bind(u.id).all());
- const source=[...stored.map((x:any)=>String(x.body||'')),input].filter(Boolean).join('\n\n');
+ const source=[...stored.map((x:any)=>[String(x.title||''),String(x.body||'')].filter(Boolean).join(': ')),input].filter(Boolean).join('\n\n');
  if(!source.trim())return c.json({error:'Save some context or add text before asking Personal OS to find routines and actions.'},400);
  const lines=source.split(/[\n.!?;]+/).map((x:string)=>x.trim()).filter((x:string)=>x.length>8);
  const suggestions:any[]=[];const seen=new Set<string>();
