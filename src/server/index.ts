@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
+import type { D1Database } from '@cloudflare/workers-types';
 import { createAuth } from './auth';
 
-type Env = { DB: D1Database; BETTER_AUTH_SECRET: string; ASSETS: Fetcher };
+type Env = { DB: D1Database; BETTER_AUTH_SECRET: string; ASSETS: { fetch(request: Request): Promise<Response> } };
 const app = new Hono<{ Bindings: Env }>();
 
 app.on(['GET', 'POST'], '/api/auth/*', (c) => {
