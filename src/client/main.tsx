@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import mammoth from 'mammoth';
+pdfjsLib.GlobalWorkerOptions.workerSrc=new URL('pdfjs-dist/build/pdf.worker.min.mjs',import.meta.url).toString();
 import {createRoot} from 'react-dom/client';
 import {createAuthClient} from 'better-auth/react';
 import {Activity,ArrowLeft,ArrowRight,CalendarDays,Check,ChevronDown,Clock,FileText,FolderKanban,Home,Inbox,LogOut,Menu,Plus,Repeat,Search,Settings,Sparkles,Target,Trash2,X,Layers,BookOpen, Bell, ListChecks} from 'lucide-react';
