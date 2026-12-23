@@ -310,6 +310,11 @@ app.post('/api/context/relationships',async(c)=>{
   ...(records.results||[]).map((x:any)=>({...x,kind:'record',text:[x.title,x.body].filter(Boolean).join(' ')}))
  ];
  const connections:any[]=[];
+ const projectById=new Map((projects.results||[]).map((p:any)=>[p.id,p]));
+ for(const task of tasks.results||[]){
+  const project=task.project_id?projectById.get(task.project_id):null;
+  if(project)connections.push({contextId:'project:'+project.id,contextTitle:project.title,contextScope:project.workspace_id?'workspace':'personal',itemId:task.id,itemTitle:task.title,itemKind:'task',itemStatus:task.status||null,plannedDate:task.planned_date||null,sharedTerms:['linked project'],score:1,connectionType:'Direct project link'});
+ }
  for(const entry of contexts.results||[]){
   const base=tokens(String(entry.title||'')+' '+String(entry.body||''));
   if(base.length<2)continue;
@@ -319,7 +324,7 @@ app.post('/api/context/relationships',async(c)=>{
    if(shared.length<2)continue;
    const score=shared.length/Math.max(2,Math.min(base.length,other.length));
    if(score<0.2)continue;
-   connections.push({contextId:entry.id,contextTitle:entry.title,contextScope:entry.workspace_id?'workspace':'personal',itemId:item.id,itemTitle:item.title,itemKind:item.kind,itemStatus:item.status||null,plannedDate:item.planned_date||item.target_date||null,sharedTerms:shared.slice(0,6),score:Number(score.toFixed(2))});
+   connections.push({contextId:entry.id,contextTitle:entry.title,contextScope:entry.workspace_id?'workspace':'personal',itemId:item.id,itemTitle:item.title,itemKind:item.kind,itemStatus:item.status||null,plannedDate:item.planned_date||item.target_date||null,sharedTerms:shared.slice(0,6),score:Number(score.toFixed(2)),connectionType:'Shared keywords'});
   }
  }
  connections.sort((a:any,b:any)=>b.score-a.score||b.sharedTerms.length-a.sharedTerms.length);
