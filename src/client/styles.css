@@ -55,3 +55,51 @@
 .history-row strong{font-size:10px;text-transform:capitalize}
 .history-row span,.history-row small{font-size:9px;color:#8b9386}
 @media(max-width:650px){.calendar-focused .calendar-cell{min-height:120px}.calendar-focused:has(.calendar-weekday:only-child) .calendar-cell{min-height:180px}}
+
+
+/* Workspace home and shared context */
+.workspace-welcome{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-bottom:15px}
+.workspace-welcome h2{font:700 20px Manrope;margin:7px 0}
+.workspace-welcome .muted{max-width:650px}
+.workspace-home-actions{display:flex;gap:8px;flex-wrap:wrap}
+.workspace-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:15px}
+.workspace-metrics>.panel{padding:16px 18px;display:grid;gap:7px}
+.workspace-metrics strong{font:700 27px Manrope;letter-spacing:-1px}
+.workspace-metrics small{font-size:9px;color:#8c9487}
+.workspace-home-grid{margin-bottom:15px}
+.workspace-progress-track{height:9px;background:#edf0e9;border-radius:20px;overflow:hidden;margin:22px 0 9px}
+.workspace-progress-track span{display:block;height:100%;border-radius:20px;transition:width .2s ease}
+.workspace-progress-legend{display:flex;justify-content:space-between;font-size:9px;color:#8c9487}
+.workspace-project-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:12px 0;border-bottom:1px solid #f0f0eb}
+.workspace-project-row:last-child{border-bottom:0}
+.workspace-project-row strong{font-size:11px}
+.workspace-project-row .muted{font-size:9px;margin-top:4px;max-width:360px}
+.workspace-context-row{padding:12px 0;border-bottom:1px solid #f0f0eb}
+.workspace-context-row strong{font-size:11px;display:block}
+.workspace-context-row>span{font-size:9px;color:#8d9685}
+.workspace-context-row p{font-size:10px;line-height:1.6;color:#778071;margin:7px 0 0}
+.context-intro{display:flex;gap:13px;align-items:flex-start;margin-bottom:15px;background:#f7f8f4}
+.context-intro>svg{color:#617858;flex:none;margin-top:2px}
+.context-intro strong{font-size:12px}
+.context-intro p{margin-top:5px}
+.context-saved-row{display:flex;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid #efefe9}
+.context-saved-row>div{min-width:0;flex:1}
+.context-saved-row strong{font-size:11px;display:block}
+.context-saved-row span{font-size:9px;color:#92998e;display:block;margin-top:4px}
+.context-saved-row details,.context-entry details{margin-top:8px}
+.context-saved-row summary,.context-entry summary{font-size:10px;color:#607354;cursor:pointer}
+.context-saved-row details p,.context-entry-text{font-size:10px;line-height:1.7;color:#697365;white-space:pre-wrap;overflow-wrap:anywhere}
+.context-entry-list{display:grid;gap:10px;margin-top:12px}
+.context-entry{padding:17px 19px}
+.context-entry-text{max-height:500px;overflow:auto}
+.context-suggestions{margin-top:15px}
+.context-suggestion{display:grid;grid-template-columns:auto minmax(150px,1fr) 130px;gap:10px;align-items:center;padding:13px 0;border-bottom:1px solid #efefe9}
+.context-suggestion .suggestion-keep{display:flex;align-items:center;gap:6px;font-size:9px;white-space:nowrap}
+.context-suggestion input[type=checkbox]{width:auto}
+.context-suggestion .suggestion-title,.context-suggestion select,.routine-suggestion-fields input,.routine-suggestion-fields select{min-width:0;width:100%;border:1px solid #e6e7df;background:#fdfdfa;border-radius:6px;padding:8px 9px;font-size:10px}
+.context-suggestion>p{grid-column:2/-1;margin:0}
+.routine-suggestion-fields{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:10px;padding:10px;background:#f8f9f6;border-radius:7px}
+.routine-suggestion-fields>label{display:grid;gap:5px;font-size:9px;color:#687261;min-width:120px;flex:1}
+.routine-suggestion-fields .weekday-picks{width:100%}
+@media(max-width:800px){.workspace-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.workspace-welcome{align-items:flex-start;flex-direction:column}.workspace-home-actions{width:100%}}
+@media(max-width:650px){.workspace-metrics{gap:8px}.workspace-metrics>.panel{padding:13px}.workspace-metrics strong{font-size:23px}.workspace-suggestion{grid-template-columns:1fr}.context-suggestion{grid-template-columns:auto 1fr}.context-suggestion>select{grid-column:2}.context-suggestion>p{grid-column:1/-1}.routine-suggestion-fields{grid-column:1/-1}}
