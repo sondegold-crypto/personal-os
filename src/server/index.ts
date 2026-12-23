@@ -149,6 +149,58 @@ app.delete('/api/records/:id',async(c)=>{const u=await requireUser(c);if(!u)retu
 app.get('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM projects WHERE user_id=? AND workspace_id=? ORDER BY created_at DESC':'SELECT * FROM projects WHERE user_id=? ORDER BY created_at DESC';const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({projects:results});});
 app.post('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title)return c.json({error:'Project title is required.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status,start_date,target_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,b.description||null,b.status||'active',b.startDate||null,b.targetDate||null).run();return c.json({project:{id,title,workspace_id:b.workspaceId||null,status:b.status||'active'}},201);});
 
+app.get('/api/projects/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const id=c.req.param('id');
+ const project=await c.env.DB.prepare('SELECT * FROM projects WHERE id=? AND user_id=?').bind(id,u.id).first<any>();if(!project)return c.json({error:'Project not found.'},404);
+ const [milestones,updates,tasks]=await Promise.all([
+  c.env.DB.prepare('SELECT * FROM project_milestones WHERE project_id=? AND user_id=? ORDER BY sort_order,due_date,created_at').bind(id,u.id).all(),
+  c.env.DB.prepare('SELECT * FROM project_updates WHERE project_id=? AND user_id=? ORDER BY created_at DESC LIMIT 100').bind(id,u.id).all(),
+  c.env.DB.prepare('SELECT id,title,status,priority,planned_date,hard_deadline FROM tasks WHERE project_id=? AND user_id=? ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date').bind(id,u.id).all()
+ ]);
+ return c.json({project,milestones:milestones.results,updates:updates.results,tasks:tasks.results});
+});
+app.patch('/api/projects/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const id=c.req.param('id'),old=await c.env.DB.prepare('SELECT * FROM projects WHERE id=? AND user_id=?').bind(id,u.id).first<any>();if(!old)return c.json({error:'Project not found.'},404);
+ const b=await c.req.json<any>(),map:any={title:'title',description:'description',status:'status',startDate:'start_date',targetDate:'target_date'};
+ const sets:string[]=[],vals:any[]=[];for(const [key,col] of Object.entries(map)){if(b[key]!==undefined){sets.push(col+'=?');vals.push(b[key]||null);}}
+ if(!sets.length)return c.json({error:'No project changes supplied.'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,u.id);
+ await c.env.DB.prepare('UPDATE projects SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();return c.json({ok:true});
+});
+app.delete('/api/projects/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const r=await c.env.DB.prepare('DELETE FROM projects WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true}):c.json({error:'Project not found.'},404);});
+app.post('/api/projects/:id/milestones',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const pid=c.req.param('id'),p=await c.env.DB.prepare('SELECT id FROM projects WHERE id=? AND user_id=?').bind(pid,u.id).first();if(!p)return c.json({error:'Project not found.'},404);
+ const b=await c.req.json<any>(),title=String(b.title||'').trim();if(!title)return c.json({error:'Milestone title is required.'},400);const id=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO project_milestones(id,user_id,project_id,title,description,due_date,status,sort_order) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,pid,title,b.description||null,b.dueDate||null,b.status||'not_started',Number(b.sortOrder)||0).run();return c.json({milestone:{id,title,due_date:b.dueDate||null,status:b.status||'not_started'}},201);
+});
+app.patch('/api/projects/:id/milestones/:milestoneId',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>(),id=c.req.param('milestoneId'),pid=c.req.param('id');
+ const m=await c.env.DB.prepare('SELECT * FROM project_milestones WHERE id=? AND project_id=? AND user_id=?').bind(id,pid,u.id).first<any>();if(!m)return c.json({error:'Milestone not found.'},404);
+ const map:any={title:'title',description:'description',dueDate:'due_date',status:'status'},sets:string[]=[],vals:any[]=[];
+ for(const [key,col] of Object.entries(map)){if(b[key]!==undefined){sets.push(col+'=?');vals.push(b[key]||null);}}
+ if(!sets.length)return c.json({error:'No milestone changes supplied.'},400);
+ if(b.status==='completed')sets.push('completed_at=CURRENT_TIMESTAMP');else if(b.status)sets.push('completed_at=NULL');
+ sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,pid,u.id);await c.env.DB.prepare('UPDATE project_milestones SET '+sets.join(',')+' WHERE id=? AND project_id=? AND user_id=?').bind(...vals).run();return c.json({ok:true});
+});
+app.delete('/api/projects/:id/milestones/:milestoneId',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const r=await c.env.DB.prepare('DELETE FROM project_milestones WHERE id=? AND project_id=? AND user_id=?').bind(c.req.param('milestoneId'),c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true}):c.json({error:'Milestone not found.'},404);});
+app.post('/api/projects/:id/updates',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const pid=c.req.param('id'),p=await c.env.DB.prepare('SELECT id FROM projects WHERE id=? AND user_id=?').bind(pid,u.id).first();if(!p)return c.json({error:'Project not found.'},404);
+ const b=await c.req.json<any>(),title=String(b.title||'').trim(),body=String(b.body||'').trim();if(!title&&!body)return c.json({error:'Write a project update or decision first.'},400);const id=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO project_updates(id,user_id,project_id,title,body,update_type) VALUES(?,?,?,?,?,?)').bind(id,u.id,pid,title||'Project note',body,b.updateType||'update').run();return c.json({ok:true,id},201);
+});
+app.get('/api/goals',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM goals WHERE user_id=? AND workspace_id=? ORDER BY target_date,status':'SELECT * FROM goals WHERE user_id=? ORDER BY target_date,status';const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({goals:results});});
+app.post('/api/goals',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>(),title=String(b.title||'').trim();if(!title)return c.json({error:'Goal title is required.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO goals(id,user_id,workspace_id,title,description,status,target_date,target_value,current_value,unit) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,b.description||null,b.status||'active',b.targetDate||null,b.targetValue===null||b.targetValue===''?null:Number(b.targetValue)||null,b.currentValue===null||b.currentValue===''?null:Number(b.currentValue)||0,b.unit||null).run();return c.json({goal:{id,title,workspace_id:b.workspaceId||null,status:b.status||'active'}},201);
+});
+app.patch('/api/goals/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>(),id=c.req.param('id'),g=await c.env.DB.prepare('SELECT id FROM goals WHERE id=? AND user_id=?').bind(id,u.id).first();if(!g)return c.json({error:'Goal not found.'},404);
+ const map:any={title:'title',description:'description',status:'status',targetDate:'target_date',targetValue:'target_value',currentValue:'current_value',unit:'unit'},sets:string[]=[],vals:any[]=[];
+ for(const [key,col] of Object.entries(map)){if(b[key]!==undefined){sets.push(col+'=?');vals.push(b[key]===''?null:b[key]);}}
+ if(!sets.length)return c.json({error:'No goal changes supplied.'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,u.id);await c.env.DB.prepare('UPDATE goals SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();return c.json({ok:true});
+});
+app.delete('/api/goals/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const r=await c.env.DB.prepare('DELETE FROM goals WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true}):c.json({error:'Goal not found.'},404);});
+
+
 // Full task system. Recurrence metadata is stored on the series template; occurrences remain separate records.
 app.get('/api/tasks',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM tasks WHERE user_id=? AND workspace_id=? ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time,created_at DESC':'SELECT * FROM tasks WHERE user_id=? ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time,created_at DESC';
