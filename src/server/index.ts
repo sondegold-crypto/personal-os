@@ -310,9 +310,9 @@ app.post('/api/context/relationships',async(c)=>{
   ...(records.results||[]).map((x:any)=>({...x,kind:'record',text:[x.title,x.body].filter(Boolean).join(' ')}))
  ];
  const connections:any[]=[];
- const projectById=new Map((projects.results||[]).map((p:any)=>[p.id,p]));
+ const projectById=new Map<string,any>((projects.results||[]).map((p:any)=>[String(p.id),p] as [string,any]));
  for(const task of tasks.results||[]){
-  const project=task.project_id?projectById.get(task.project_id):null;
+  const project=task.project_id?projectById.get(String(task.project_id)):null;
   if(project)connections.push({contextId:'project:'+project.id,contextTitle:project.title,contextScope:project.workspace_id?'workspace':'personal',itemId:task.id,itemTitle:task.title,itemKind:'task',itemStatus:task.status||null,plannedDate:task.planned_date||null,sharedTerms:['linked project'],score:1,connectionType:'Direct project link'});
  }
  for(const entry of contexts.results||[]){
