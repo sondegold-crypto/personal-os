@@ -338,13 +338,46 @@ app.post('/api/context/suggestions',async(c)=>{
   suggestions.push({id:crypto.randomUUID(),title:title.slice(0,180),kind,selected:true,description:line,frequency,intervalValue,weekdays,scheduledTime,durationMinutes,plannedDate,priority});
   if(suggestions.length>=30)break;
  }
+ const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
+  c.env.DB.prepare("SELECT id,title,status,planned_date FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,status,target_date FROM projects WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all()
+ ]);
+ const normalise=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\\s+/g,' ').trim();
+ const words=(value:string)=>new Set(normalise(value).split(' ').filter((x:string)=>x.length>2));
+ const findMatch=(title:string,items:any[])=>{
+  const candidate=normalise(title),cw=words(title);
+  let best:any=null,bestScore=0;
+  for(const item of items){
+   const other=normalise(String(item.title||''));if(!other)continue;
+   const ow=words(other);let common=0;for(const word of cw)if(ow.has(word))common++;
+   const score=candidate===other?1:common/Math.max(1,Math.min(cw.size,ow.size));
+   if(score>bestScore){bestScore=score;best=item;}
+  }
+  return bestScore>=0.72?{...best,matchScore:bestScore}:null;
+ };
+ for(const item of suggestions){
+  const pool=item.kind==='routine'?existingRoutines:item.kind==='project'?existingProjects:existingTasks;
+  const match=findMatch(item.title,pool.results||[]);
+  if(match){item.match=match;item.selected=false;}
+ }
  return c.json({suggestions,analysedEntries:stored.length,usedSavedContext:stored.length>0});
 });
 app.post('/api/context/suggestions/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions:[];
  if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
- let created=0;
- for(const item of items){const title=String(item.title||'').trim();if(!title)continue;const id=crypto.randomUUID();
+ let created=0,skipped=0;
+ const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
+  c.env.DB.prepare("SELECT title FROM tasks WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
+  c.env.DB.prepare("SELECT title FROM routines WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
+  c.env.DB.prepare("SELECT title FROM projects WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all()
+ ]);
+ const normaliseTitle=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\\s+/g,' ').trim();
+ for(const item of items){const title=String(item.title||'').trim();if(!title)continue;
+  const pool=item.kind==='routine'?existingRoutines:item.kind==='project'?existingProjects:existingTasks;
+  const candidate=normaliseTitle(title),duplicate=(pool.results||[]).some((x:any)=>normaliseTitle(String(x.title||''))===candidate);
+  if(duplicate){skipped++;continue;}
+  const id=crypto.randomUUID();
   if(item.kind==='routine'){
    const frequency=['daily','weekly','monthly','custom'].includes(item.frequency)?item.frequency:'daily';
    const interval=Math.max(1,Number(item.intervalValue)||1);
@@ -354,7 +387,7 @@ app.post('/api/context/suggestions/implement',async(c)=>{
   else {await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'not_started',['low','medium','high','urgent'].includes(item.priority)?item.priority:'medium',item.plannedDate||null).run();await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();}
   created++;
  }
- return c.json({ok:true,created});
+ return c.json({ok:true,created,skipped});
 });
 app.post('/api/ask',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
