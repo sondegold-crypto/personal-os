@@ -293,19 +293,29 @@ app.post('/api/context/suggestions/implement',async(c)=>{
  return c.json({ok:true,created});
 });
 app.post('/api/ask',async(c)=>{
- const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const question=String(b.question||'').trim();if(!question)return c.json({error:'Ask a question first.'},400);
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>();const question=String(b.question||'').trim();if(!question)return c.json({error:'Ask a question first.'},400);
  const wid=b.workspaceId||null;if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
- const like='%'+question.split(/\\s+/).filter(x=>x.length>2).slice(0,7).join('%')+'%';
- const scope=wid?' AND workspace_id=?':'';
- const bind=wid?[u.id,wid,like]:[u.id,like];
- const [tasks,logs,contexts,records]=await Promise.all([
-  c.env.DB.prepare("SELECT title,status,planned_date,hard_deadline,updated_at FROM tasks WHERE user_id=?"+scope+" AND (title LIKE ? OR details LIKE ? OR notes LIKE ?) ORDER BY updated_at DESC LIMIT 12").bind(...(wid?[u.id,wid,like,like,like]:[u.id,like,like,like])).all(),
-  c.env.DB.prepare("SELECT body,created_at FROM daylogs WHERE user_id=? AND body LIKE ? ORDER BY created_at DESC LIMIT 8").bind(u.id,like).all(),
-  c.env.DB.prepare("SELECT title,body,updated_at,CASE WHEN workspace_id IS NULL THEN 'personal' ELSE 'workspace' END AS context_scope FROM context_entries WHERE user_id=?"+(wid?" AND (workspace_id IS NULL OR workspace_id=?)":"")+" AND (title LIKE ? OR body LIKE ?) ORDER BY updated_at DESC LIMIT 15").bind(...(wid?[u.id,wid,like,like]:[u.id,like,like])).all(),
-  c.env.DB.prepare("SELECT title,body,record_type,updated_at FROM workspace_records WHERE user_id=?"+scope+" AND (title LIKE ? OR body LIKE ?) ORDER BY updated_at DESC LIMIT 10").bind(...(wid?[u.id,wid,like,like]:[u.id,like,like])).all()
+ const stop=new Set(['the','and','for','with','have','has','had','did','does','was','were','are','am','is','been','being','what','when','where','which','who','how','my','me','i','we','our','you','your','this','that','from','into','about','after','before','last','done','doing','completed','complete']);
+ const terms=[...new Set((question.toLowerCase().match(/[a-z0-9]{2,}/g)||[]).filter((x:string)=>!stop.has(x)))].slice(0,8);
+ if(!terms.length)return c.json({question,results:{tasks:[],daylogs:[],context:[],records:[],routines:[],projects:[]},message:'Add a name, subject or meaningful keyword so Personal OS can search your records.'});
+ const where=(cols:string[])=>terms.map(()=> '('+cols.map(col=>'lower('+col+') LIKE ?').join(' OR ')+')').join(' OR ');
+ const values=(cols:string[])=>terms.flatMap(term=>cols.map(()=>'%'+term+'%'));
+ const workspaceScope=wid?' AND (workspace_id=? OR workspace_id IS NULL)':'';
+ const scopedValues=wid?[u.id,wid]:[u.id];
+ const [tasks,logs,contexts,records,routines,projects]=await Promise.all([
+  c.env.DB.prepare("SELECT title,status,planned_date,hard_deadline,updated_at,workspace_id FROM tasks WHERE user_id=?"+workspaceScope+" AND ("+where(['title','details','notes'])+") ORDER BY updated_at DESC LIMIT 20").bind(...scopedValues,...values(['title','details','notes'])).all(),
+  c.env.DB.prepare("SELECT body,created_at FROM daylogs WHERE user_id=? AND ("+where(['body'])+") ORDER BY created_at DESC LIMIT 12").bind(u.id,...values(['body'])).all(),
+  c.env.DB.prepare("SELECT title,body,updated_at,CASE WHEN workspace_id IS NULL THEN 'personal' ELSE 'workspace' END AS context_scope FROM context_entries WHERE user_id=?"+(wid?" AND (workspace_id IS NULL OR workspace_id=?)":"")+" AND ("+where(['title','body'])+") ORDER BY updated_at DESC LIMIT 20").bind(...scopedValues,...values(['title','body'])).all(),
+  c.env.DB.prepare("SELECT title,body,record_type,updated_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" AND ("+where(['title','body'])+") ORDER BY updated_at DESC LIMIT 15").bind(...(wid?[u.id,wid]:[u.id]),...values(['title','body'])).all(),
+  c.env.DB.prepare("SELECT title,description,frequency,weekdays,scheduled_time,active,updated_at,workspace_id FROM routines WHERE user_id=?"+workspaceScope+" AND ("+where(['title','description'])+") ORDER BY active DESC,title LIMIT 15").bind(...scopedValues,...values(['title','description'])).all(),
+  c.env.DB.prepare("SELECT title,description,status,target_date,updated_at,workspace_id FROM projects WHERE user_id=?"+workspaceScope+" AND ("+where(['title','description'])+") ORDER BY updated_at DESC LIMIT 15").bind(...scopedValues,...values(['title','description'])).all()
  ]);
- return c.json({question,results:{tasks:tasks.results,daylogs:logs.results,context:contexts.results,records:records.results},message:tasks.results.length||logs.results.length||contexts.results.length||records.results.length?'I found matching records. Check their dates and statuses below.':'I could not find a matching record. That does not prove it did not happen, it means Personal OS has no matching record yet.'});
+ const results={tasks:tasks.results,daylogs:logs.results,context:contexts.results,records:records.results,routines:routines.results,projects:projects.results};
+ const count=Object.values(results).reduce((n:any,items:any)=>n+items.length,0);
+ return c.json({question,searchTerms:terms,results,message:count?'I found matching records across your Personal OS. Check each record and its status before treating it as completed.':'I could not find a matching record. That does not prove it did not happen, it means Personal OS has no matching record yet.'});
 });
+
 
 app.all('*',(c)=>c.env.ASSETS.fetch(c.req.raw));
 export default app;
