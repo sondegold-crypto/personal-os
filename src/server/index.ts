@@ -39,10 +39,12 @@ function nextOccurrence(task: any): string | null {
   else if (task.recurrence_frequency === 'weekly') {
     const days: number[] = (() => { try { return JSON.parse(String(task.recurrence_days || '[]')); } catch { return []; } })();
     if (days.length) {
+      const startWeek = new Date(current); startWeek.setUTCDate(startWeek.getUTCDate() - ((startWeek.getUTCDay() + 6) % 7));
       for (let i = 1; i <= 3700; i++) {
         const candidate = new Date(current); candidate.setUTCDate(candidate.getUTCDate() + i);
         const mondayIndex = (candidate.getUTCDay() + 6) % 7;
-        const weekIndex = Math.floor((candidate.getTime() - current.getTime()) / 604800000);
+        const candidateWeek = new Date(candidate); candidateWeek.setUTCDate(candidateWeek.getUTCDate() - ((candidateWeek.getUTCDay() + 6) % 7));
+        const weekIndex = Math.round((candidateWeek.getTime() - startWeek.getTime()) / 604800000);
         if (weekIndex % interval === 0 && days.includes(mondayIndex)) { next = candidate; break; }
       }
     } else next.setUTCDate(next.getUTCDate() + 7 * interval);
