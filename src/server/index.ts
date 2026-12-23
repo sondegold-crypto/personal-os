@@ -288,6 +288,45 @@ app.patch('/api/context/:id',async(c)=>{
  return r.meta.changes?c.json({ok:true}):c.json({error:'Context entry not found.'},404);
 });
 app.delete('/api/context/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM context_entries WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
+app.post('/api/context/relationships',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>(),wid=b.workspaceId||null;
+ if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
+ const scope=wid?" AND (workspace_id IS NULL OR workspace_id=?)":" AND workspace_id IS NULL";
+ const bind=(sql:string)=>wid?c.env.DB.prepare(sql).bind(u.id,wid):c.env.DB.prepare(sql).bind(u.id);
+ const [contexts,tasks,projects,routines,records]=await Promise.all([
+  bind("SELECT id,title,body,workspace_id FROM context_entries WHERE user_id=?"+scope+" ORDER BY updated_at DESC LIMIT 100").all(),
+  bind("SELECT id,title,details,workspace_id,project_id,status,planned_date FROM tasks WHERE user_id=?"+scope+" ORDER BY updated_at DESC LIMIT 200").all(),
+  bind("SELECT id,title,description,workspace_id,status,target_date FROM projects WHERE user_id=?"+scope+" ORDER BY updated_at DESC LIMIT 100").all(),
+  bind("SELECT id,title,description,workspace_id,active,frequency FROM routines WHERE user_id=?"+scope+" ORDER BY title LIMIT 100").all(),
+  bind("SELECT id,title,body,workspace_id,record_type FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":" AND 1=0")+" ORDER BY updated_at DESC LIMIT 100").all()
+ ]);
+ const stop=new Set("about above after again against all also any are around because been before being between both could did does doing done each from further have having here how into its just more most other our out over same should some such than that their them then there these they this those through under until very was were what when where which while will with within without would your you and the for not but can may might must need plan planned want work use using".split(" "));
+ const tokens=(value:string)=>[...new Set((value.toLowerCase().match(/[a-z0-9]{3,}/g)||[]).filter((x:string)=>!stop.has(x)))];
+ const items:any[]=[
+  ...(tasks.results||[]).map((x:any)=>({...x,kind:'task',text:[x.title,x.details].filter(Boolean).join(' ')})),
+  ...(projects.results||[]).map((x:any)=>({...x,kind:'project',text:[x.title,x.description].filter(Boolean).join(' ')})),
+  ...(routines.results||[]).map((x:any)=>({...x,kind:'routine',text:[x.title,x.description].filter(Boolean).join(' ')})),
+  ...(records.results||[]).map((x:any)=>({...x,kind:'record',text:[x.title,x.body].filter(Boolean).join(' ')}))
+ ];
+ const connections:any[]=[];
+ for(const entry of contexts.results||[]){
+  const base=tokens(String(entry.title||'')+' '+String(entry.body||''));
+  if(base.length<2)continue;
+  for(const item of items){
+   if(entry.workspace_id&&item.workspace_id&&entry.workspace_id!==item.workspace_id)continue;
+   const other=tokens(item.text||'');const shared=base.filter((x:string)=>other.includes(x));
+   if(shared.length<2)continue;
+   const score=shared.length/Math.max(2,Math.min(base.length,other.length));
+   if(score<0.2)continue;
+   connections.push({contextId:entry.id,contextTitle:entry.title,contextScope:entry.workspace_id?'workspace':'personal',itemId:item.id,itemTitle:item.title,itemKind:item.kind,itemStatus:item.status||null,plannedDate:item.planned_date||item.target_date||null,sharedTerms:shared.slice(0,6),score:Number(score.toFixed(2))});
+  }
+ }
+ connections.sort((a:any,b:any)=>b.score-a.score||b.sharedTerms.length-a.sharedTerms.length);
+ const unique:any[]=[],seen=new Set<string>();
+ for(const item of connections){const key=item.contextId+':'+item.itemKind+':'+item.itemId;if(seen.has(key))continue;seen.add(key);unique.push(item);if(unique.length>=60)break;}
+ return c.json({connections:unique,scanned:{context:contexts.results.length,items:items.length},message:unique.length?'Possible links found using shared keywords. Review them before treating them as confirmed relationships.':'No strong keyword links found yet. Add more detailed context and records to give Personal OS more to compare.'});
+});
 app.post('/api/context/suggestions',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const b=await c.req.json<any>();const input=String(b.body||'').trim();const wid=b.workspaceId||null;
