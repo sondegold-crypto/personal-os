@@ -138,3 +138,12 @@
 .form-three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 @media(max-width:760px){.project-layout{grid-template-columns:1fr}.project-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.milestone-form{grid-template-columns:1fr 1fr}.milestone-form button{grid-column:1/-1}.form-three{grid-template-columns:1fr}.goal-progress-edit{align-items:flex-start;flex-direction:column}}
 @media(max-width:480px){.project-list{grid-template-columns:1fr}.milestone-form{grid-template-columns:1fr}}
+
+
+.context-task-fields{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--border,#e7e7e2);border-radius:12px;background:var(--surface-muted,#f7f7f3)}
+.context-task-fields .form-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.context-task-fields label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted,#777)}
+.context-task-fields input,.context-task-fields select,.context-task-fields textarea{width:100%}
+.context-suggestion{display:flex;flex-direction:column;gap:10px;padding:15px 0;border-top:1px solid var(--border,#e7e7e2)}
+.context-suggestion .suggestion-title{font-weight:600}
+@media(max-width:520px){.context-task-fields .form-two{grid-template-columns:1fr}}
