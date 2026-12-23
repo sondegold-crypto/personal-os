@@ -67,7 +67,7 @@ app.get('/api/health', async (c) => {
   try {
     const { results } = await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
     const tables = results.map((r) => String(r.name));
-    const required = ['user','session','account','verification','workspaces','tasks','daylogs','workspace_categories','workspace_sections','workspace_records','projects','task_subtasks','task_dependencies','task_history','routines','routine_logs','notification_preferences'];
+    const required = ['user','session','account','verification','workspaces','tasks','daylogs','workspace_categories','workspace_sections','workspace_records','projects','task_subtasks','task_dependencies','task_history','routines','routine_logs','notification_preferences','context_entries'];
     const missingTables = required.filter((name) => !tables.includes(name));
     return c.json({ok:secretConfigured && missingTables.length===0,secretConfigured,databaseConnected:true,missingTables});
   } catch {
