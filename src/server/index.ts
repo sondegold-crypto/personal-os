@@ -339,7 +339,7 @@ app.post('/api/context/suggestions',async(c)=>{
   if(suggestions.length>=30)break;
  }
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
-  c.env.DB.prepare("SELECT id,title,status,planned_date FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,status,planned_date FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":" AND workspace_id IS NULL")).bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,status,target_date FROM projects WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all()
  ]);
@@ -368,7 +368,7 @@ app.post('/api/context/suggestions/implement',async(c)=>{
  if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
  let created=0,skipped=0;
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
-  c.env.DB.prepare("SELECT title FROM tasks WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
+  c.env.DB.prepare("SELECT title FROM tasks WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":" AND workspace_id IS NULL")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
   c.env.DB.prepare("SELECT title FROM routines WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
   c.env.DB.prepare("SELECT title FROM projects WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all()
  ]);
