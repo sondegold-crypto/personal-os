@@ -236,23 +236,56 @@ app.patch('/api/context/:id',async(c)=>{
 });
 app.delete('/api/context/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM context_entries WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
 app.post('/api/context/suggestions',async(c)=>{
- const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const body=String(b.body||'').trim();if(!body)return c.json({error:'Add context to analyse.'},400);
- if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
- const lines=body.split(/[\\n.!?;]+/).map((x:string)=>x.trim()).filter((x:string)=>x.length>8);
- const suggestions=lines.slice(0,30).map((line:string)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>();const input=String(b.body||'').trim();const wid=b.workspaceId||null;
+ if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
+ const {results:stored}=await (wid
+  ?c.env.DB.prepare("SELECT title,body FROM context_entries WHERE user_id=? AND (workspace_id IS NULL OR workspace_id=?) ORDER BY updated_at DESC").bind(u.id,wid).all()
+  :c.env.DB.prepare("SELECT title,body FROM context_entries WHERE user_id=? AND workspace_id IS NULL ORDER BY updated_at DESC").bind(u.id).all());
+ const source=[...stored.map((x:any)=>String(x.body||'')),input].filter(Boolean).join('\n\n');
+ if(!source.trim())return c.json({error:'Save some context or add text before asking Personal OS to find routines and actions.'},400);
+ const lines=source.split(/[\n.!?;]+/).map((x:string)=>x.trim()).filter((x:string)=>x.length>8);
+ const suggestions:any[]=[];const seen=new Set<string>();
+ const weekdayMap:any={monday:0,tuesday:1,wednesday:2,thursday:3,friday:4,saturday:5,sunday:6,mon:0,tue:1,wed:2,thu:3,fri:4,sat:5,sun:6};
+ for(const line of lines){
   const lower=line.toLowerCase();
-  const routine=/every day|daily|each morning|every morning|every week|weekly|every sunday|every monday|every month|monthly|regularly|twice a week/.test(lower);
-  const project=/want to|aim to|goal|build|improve|learn|launch|prepare for|work towards/.test(lower);
-  return {id:crypto.randomUUID(),title:line.replace(/^(i want to|i need to|i should|i must|my goal is to)\\s*/i,''),kind:routine?'routine':project?'project':'task',selected:true,description:line};
- });
- return c.json({suggestions});
+  const isRoutine=/\b(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|twice a week|three times a week|monthly|every month|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)|routine|regularly)\b/.test(lower);
+  const isProject=/\b(long.term goal|goal|aim to|work towards|build|launch|develop|establish|complete a project)\b/.test(lower);
+  const isAction=/\b(need to|must|should|plan to|planned to|remember to|follow up|prepare|submit|finish|complete|attend|call|send|write|create|review|study|practise|practice|register|pay|buy|book|deliver|meet)\b/.test(lower);
+  if(!isRoutine&&!isProject&&!isAction)continue;
+  let kind=isRoutine?'routine':isProject?'project':'task';
+  let frequency='daily',intervalValue=1,weekdays:number[]=[];
+  if(/monthly|every month/.test(lower))frequency='monthly';
+  else if(/weekly|every week|twice a week|three times a week|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)/.test(lower))frequency='weekly';
+  else if(/every evening|each evening/.test(lower))frequency='daily';
+  else if(/every day|daily|each day|every morning|each morning/.test(lower))frequency='daily';
+  const dayMatches=lower.match(/monday|tuesday|wednesday|thursday|friday|saturday|sunday|\bmon\b|\btue\b|\bwed\b|\bthu\b|\bfri\b|\bsat\b|\bsun\b/g)||[];
+  weekdays=[...new Set(dayMatches.map((d:string)=>weekdayMap[d]))];
+  if(/twice a week/.test(lower))intervalValue=1;
+  const timeMatch=lower.match(/\b(?:at\s*)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/);
+  let scheduledTime:string|null=null;
+  if(timeMatch){let h=Number(timeMatch[1])%12;if(timeMatch[3]==='pm')h+=12;scheduledTime=String(h).padStart(2,'0')+':'+String(timeMatch[2]||'00').padStart(2,'0');}
+  const durationMatch=lower.match(/\b(\d{1,3})\s*(minutes?|mins?|hours?|hrs?)\b/);
+  const durationMinutes=durationMatch?Number(durationMatch[1])*(/hour|hr/.test(durationMatch[2])?60:1):null;
+  let title=line.replace(/^\s*(i want to|i need to|i should|i must|i plan to|my goal is to|my routine is to)\s*/i,'').trim();
+  title=title.replace(/\s+(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|monthly|every month|regularly|twice a week|three times a week|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday).*)$/i,'').trim();
+  if(title.length<4)title=line;
+  const key=kind+':'+title.toLowerCase();if(seen.has(key))continue;seen.add(key);
+  suggestions.push({id:crypto.randomUUID(),title:title.slice(0,180),kind,selected:true,description:line,frequency,intervalValue,weekdays,scheduledTime,durationMinutes});
+  if(suggestions.length>=30)break;
+ }
+ return c.json({suggestions,analysedEntries:stored.length,usedSavedContext:stored.length>0});
 });
 app.post('/api/context/suggestions/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions:[];
  if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
  let created=0;
  for(const item of items){const title=String(item.title||'').trim();if(!title)continue;const id=crypto.randomUUID();
-  if(item.kind==='routine'){await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,item.frequency||'daily',1,'[]',new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'})).run();}
+  if(item.kind==='routine'){
+   const frequency=['daily','weekly','monthly','custom'].includes(item.frequency)?item.frequency:'daily';
+   const interval=Math.max(1,Number(item.intervalValue)||1);
+   await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,frequency,interval,JSON.stringify(Array.isArray(item.weekdays)?item.weekdays:[]),item.startDate||new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),item.scheduledTime||null,item.durationMinutes||null).run();
+  }
   else if(item.kind==='project'){await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'active').run();}
   else {await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'not_started','medium',item.plannedDate||null).run();await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();}
   created++;
@@ -268,7 +301,7 @@ app.post('/api/ask',async(c)=>{
  const [tasks,logs,contexts,records]=await Promise.all([
   c.env.DB.prepare("SELECT title,status,planned_date,hard_deadline,updated_at FROM tasks WHERE user_id=?"+scope+" AND (title LIKE ? OR details LIKE ? OR notes LIKE ?) ORDER BY updated_at DESC LIMIT 12").bind(...(wid?[u.id,wid,like,like,like]:[u.id,like,like,like])).all(),
   c.env.DB.prepare("SELECT body,created_at FROM daylogs WHERE user_id=? AND body LIKE ? ORDER BY created_at DESC LIMIT 8").bind(u.id,like).all(),
-  c.env.DB.prepare("SELECT title,body,updated_at FROM context_entries WHERE user_id=?"+scope+" AND (title LIKE ? OR body LIKE ?) ORDER BY updated_at DESC LIMIT 10").bind(...(wid?[u.id,wid,like,like]:[u.id,like,like])).all(),
+  c.env.DB.prepare("SELECT title,body,updated_at,CASE WHEN workspace_id IS NULL THEN 'personal' ELSE 'workspace' END AS context_scope FROM context_entries WHERE user_id=?"+(wid?" AND (workspace_id IS NULL OR workspace_id=?)":"")+" AND (title LIKE ? OR body LIKE ?) ORDER BY updated_at DESC LIMIT 15").bind(...(wid?[u.id,wid,like,like]:[u.id,like,like])).all(),
   c.env.DB.prepare("SELECT title,body,record_type,updated_at FROM workspace_records WHERE user_id=?"+scope+" AND (title LIKE ? OR body LIKE ?) ORDER BY updated_at DESC LIMIT 10").bind(...(wid?[u.id,wid,like,like]:[u.id,like,like])).all()
  ]);
  return c.json({question,results:{tasks:tasks.results,daylogs:logs.results,context:contexts.results,records:records.results},message:tasks.results.length||logs.results.length||contexts.results.length||records.results.length?'I found matching records. Check their dates and statuses below.':'I could not find a matching record. That does not prove it did not happen, it means Personal OS has no matching record yet.'});
