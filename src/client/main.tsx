@@ -106,7 +106,7 @@ function routineOccurs(r:Routine,date:string){
  const start=(r as any).start_date||date,end=(r as any).end_date;
  if(date<start||(end&&date>end))return false;
  const d=new Date(date+'T12:00:00Z'),st=new Date(start+'T12:00:00Z');
- const days=parseJson(r.weekdays).map(Number),delta=Math.floor((d.getTime()-st.getTime())/86400000);
+ const days:(number[])=(()=>{try{return JSON.parse(r.weekdays||'[]').map(Number)}catch{return[]}})(),delta=Math.floor((d.getTime()-st.getTime())/86400000);
  if(r.frequency==='daily')return delta%Math.max(1,Number((r as any).interval_value)||1)===0;
  if(r.frequency==='weekly'){const wd=(d.getUTCDay()+6)%7,sw=new Date(st),dw=new Date(d);sw.setUTCDate(sw.getUTCDate()-((sw.getUTCDay()+6)%7));dw.setUTCDate(dw.getUTCDate()-((dw.getUTCDay()+6)%7));const week=Math.round((dw.getTime()-sw.getTime())/604800000);return week%Math.max(1,Number((r as any).interval_value)||1)===0&&(days.length?days.includes(wd):wd===(st.getUTCDay()+6)%7);}
  if(r.frequency==='monthly'){const months=(d.getUTCFullYear()-st.getUTCFullYear())*12+d.getUTCMonth()-st.getUTCMonth();return d.getUTCDate()===st.getUTCDate()&&months%Math.max(1,Number((r as any).interval_value)||1)===0;}
