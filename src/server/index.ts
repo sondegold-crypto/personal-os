@@ -343,7 +343,7 @@ app.post('/api/context/suggestions',async(c)=>{
   c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,status,target_date FROM projects WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all()
  ]);
- const normalise=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\\s+/g,' ').trim();
+ const normalise=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  const words=(value:string)=>new Set(normalise(value).split(' ').filter((x:string)=>x.length>2));
  const findMatch=(title:string,items:any[])=>{
   const candidate=normalise(title),cw=words(title);
@@ -372,7 +372,7 @@ app.post('/api/context/suggestions/implement',async(c)=>{
   c.env.DB.prepare("SELECT title FROM routines WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
   c.env.DB.prepare("SELECT title FROM projects WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all()
  ]);
- const normaliseTitle=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\\s+/g,' ').trim();
+ const normaliseTitle=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  for(const item of items){const title=String(item.title||'').trim();if(!title)continue;
   const pool=item.kind==='routine'?existingRoutines:item.kind==='project'?existingProjects:existingTasks;
   const candidate=normaliseTitle(title),duplicate=(pool.results||[]).some((x:any)=>normaliseTitle(String(x.title||''))===candidate);
