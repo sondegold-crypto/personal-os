@@ -1,0 +1,18 @@
+{
+  "name": "Personal OS",
+  "short_name": "Personal OS",
+  "description": "Your personal operating system for work, learning and life.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f4ef",
+  "theme_color": "#496346",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
