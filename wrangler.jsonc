@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "personal-os",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-12-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "personal-os-db",
+      "database_id": "9d269029-adb9-49af-b576-93064cbaec42",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

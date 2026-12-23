@@ -1,0 +1,31 @@
+{
+  "name": "personal-os",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "deploy": "npm run build && wrangler deploy",
+    "db:local": "wrangler d1 migrations apply personal-os-db --local",
+    "db:remote": "wrangler d1 migrations apply personal-os-db --remote",
+    "typecheck": "tsc -b --pretty"
+  },
+  "dependencies": {
+    "better-auth": "^1.4.9",
+    "hono": "^4.9.7",
+    "lucide-react": "^0.468.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.13.12",
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.7",
+    "@cloudflare/workers-types": "^4.20261223.0",
+    "@vitejs/plugin-react": "^5.0.2",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.4",
+    "wrangler": "^4.35.0"
+  }
+}
