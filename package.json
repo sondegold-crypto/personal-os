@@ -5,14 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc --noEmit && vite build",
     "deploy": "npm run build && wrangler deploy",
     "db:local": "wrangler d1 migrations apply personal-os-db --local",
     "db:remote": "wrangler d1 migrations apply personal-os-db --remote",
-    "typecheck": "tsc -b --pretty"
+    "typecheck": "tsc --noEmit --pretty"
   },
   "dependencies": {
-    "better-auth": "^1.4.9",
+    "better-auth": "^1.7.31",
     "hono": "^4.9.7",
     "lucide-react": "^0.468.0",
     "react": "^19.1.1",
@@ -22,7 +22,6 @@
     "@cloudflare/vite-plugin": "^1.13.12",
     "@types/react": "^19.1.10",
     "@types/react-dom": "^19.1.7",
-    "@cloudflare/workers-types": "5.20261217.1",
     "@vitejs/plugin-react": "^5.0.2",
     "typescript": "^5.9.2",
     "vite": "^7.1.4",
