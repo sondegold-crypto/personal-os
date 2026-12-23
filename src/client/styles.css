@@ -147,3 +147,6 @@
 .context-suggestion{display:flex;flex-direction:column;gap:10px;padding:15px 0;border-top:1px solid var(--border,#e7e7e2)}
 .context-suggestion .suggestion-title{font-weight:600}
 @media(max-width:520px){.context-task-fields .form-two{grid-template-columns:1fr}}
+
+
+.context-match-note{display:grid;gap:4px;margin:10px 0 2px;padding:12px 14px;border:1px solid #d8cdb1;border-radius:12px;background:#fbf8ef;color:#4b4a3d}.context-match-note strong{font-size:12px;text-transform:uppercase;letter-spacing:.05em}.context-match-note span{font-weight:600}.context-match-note small,.context-match-note p{color:#77715f;font-size:12px;margin:0}.context-match-note p{margin-top:4px}
