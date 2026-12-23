@@ -13,6 +13,32 @@ type AssetBinding = { fetch(request: Request): Promise<Response> };
 type Env = { DB: D1Binding; BETTER_AUTH_SECRET: string; ASSETS: AssetBinding };
 const app = new Hono<{ Bindings: Env }>();
 
+// Safe deployment diagnostic. Reports configuration state, never secret values.
+app.get('/api/health', async (c) => {
+  const secretConfigured = typeof c.env.BETTER_AUTH_SECRET === 'string' && c.env.BETTER_AUTH_SECRET.length >= 32;
+  try {
+    const { results } = await c.env.DB.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('user', 'session', 'account', 'verification', 'workspaces', 'tasks', 'daylogs')"
+    ).all();
+    const tables = results.map((row) => String(row.name));
+    const required = ['user', 'session', 'account', 'verification', 'workspaces', 'tasks', 'daylogs'];
+    const missingTables = required.filter((name) => !tables.includes(name));
+    return c.json({
+      ok: secretConfigured && missingTables.length === 0,
+      secretConfigured,
+      databaseConnected: true,
+      missingTables
+    });
+  } catch {
+    return c.json({
+      ok: false,
+      secretConfigured,
+      databaseConnected: false,
+      missingTables: ['database check failed']
+    }, 503);
+  }
+});
+
 app.on(['GET', 'POST'], '/api/auth/*', (c) => {
   const auth = createAuth(c.env.DB, c.env.BETTER_AUTH_SECRET, new URL(c.req.url).origin);
   return auth.handler(c.req.raw);
