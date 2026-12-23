@@ -1,8 +1,16 @@
 import { Hono } from 'hono';
-import type { D1Database } from '@cloudflare/workers-types';
 import { createAuth } from './auth';
 
-type Env = { DB: D1Database; BETTER_AUTH_SECRET: string; ASSETS: { fetch(request: Request): Promise<Response> } };
+type D1Result = { meta: { changes: number } };
+type D1Rows = { results: Record<string, unknown>[] };
+type D1Statement = {
+  bind(...values: unknown[]): D1Statement;
+  all(): Promise<D1Rows>;
+  run(): Promise<D1Result>;
+};
+type D1Binding = { prepare(query: string): D1Statement };
+type AssetBinding = { fetch(request: Request): Promise<Response> };
+type Env = { DB: D1Binding; BETTER_AUTH_SECRET: string; ASSETS: AssetBinding };
 const app = new Hono<{ Bindings: Env }>();
 
 app.on(['GET', 'POST'], '/api/auth/*', (c) => {
