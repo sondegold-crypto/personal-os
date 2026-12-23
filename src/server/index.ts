@@ -30,6 +30,35 @@ async function ownsWorkspace(c: any, userId: string, workspaceId: string) {
   return c.env.DB.prepare('SELECT id FROM workspaces WHERE id = ? AND user_id = ?').bind(workspaceId,userId).first();
 }
 
+function nextOccurrence(task: any): string | null {
+  if (!task.recurrence_frequency || !task.planned_date) return null;
+  const current = new Date(String(task.planned_date) + 'T12:00:00Z');
+  const interval = Math.max(1, Number(task.recurrence_interval) || 1);
+  let next = new Date(current);
+  if (task.recurrence_frequency === 'daily') next.setUTCDate(next.getUTCDate() + interval);
+  else if (task.recurrence_frequency === 'weekly') {
+    const days: number[] = (() => { try { return JSON.parse(String(task.recurrence_days || '[]')); } catch { return []; } })();
+    if (days.length) {
+      for (let i = 1; i <= 3700; i++) {
+        const candidate = new Date(current); candidate.setUTCDate(candidate.getUTCDate() + i);
+        const mondayIndex = (candidate.getUTCDay() + 6) % 7;
+        const weekIndex = Math.floor((candidate.getTime() - current.getTime()) / 604800000);
+        if (weekIndex % interval === 0 && days.includes(mondayIndex)) { next = candidate; break; }
+      }
+    } else next.setUTCDate(next.getUTCDate() + 7 * interval);
+  } else if (task.recurrence_frequency === 'monthly') {
+    const day = current.getUTCDate();
+    next = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + interval, 1));
+    const last = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
+    next.setUTCDate(Math.min(day, last));
+  } else if (task.recurrence_frequency === 'yearly') {
+    next = new Date(Date.UTC(current.getUTCFullYear() + interval, current.getUTCMonth(), Math.min(current.getUTCDate(), 28)));
+  } else return null;
+  const value = next.toISOString().slice(0,10);
+  if (task.recurrence_end && value > String(task.recurrence_end)) return null;
+  return value;
+}
+
 // Deployment diagnostic. Never returns secret values.
 app.get('/api/health', async (c) => {
   const secretConfigured = typeof c.env.BETTER_AUTH_SECRET === 'string' && c.env.BETTER_AUTH_SECRET.length >= 32;
@@ -139,7 +168,20 @@ app.patch('/api/tasks/:id',async(c)=>{
  if(!sets.length)return c.json({error:'No valid changes supplied.'},400);
  for(const key of ['plannedDate','status'])if(b[key]!==undefined){const col=key==='plannedDate'?'planned_date':'status';const before=old[col]??null;const after=b[key]??null;if(before!==after)await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,key==='plannedDate'?'rescheduled':'status_changed',String(before??''),String(after??'')).run();}
  if(b.status==='completed')sets.push("completed_at=CURRENT_TIMESTAMP");else if(b.status&&b.status!=='completed')sets.push('completed_at=NULL');
- sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,u.id);await c.env.DB.prepare(`UPDATE tasks SET ${sets.join(',')} WHERE id=? AND user_id=?`).bind(...vals).run();return c.json({ok:true});
+ sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,u.id);await c.env.DB.prepare(`UPDATE tasks SET ${sets.join(',')} WHERE id=? AND user_id=?`).bind(...vals).run();
+ if (b.status === 'completed' && old.status !== 'completed' && old.recurrence_frequency) {
+   const rootId = String(old.template_id || old.id);
+   const root = await c.env.DB.prepare('SELECT * FROM tasks WHERE id=? AND user_id=?').bind(rootId,u.id).first<any>();
+   if (root) {
+     const nextDate = nextOccurrence({...root, planned_date: old.planned_date || root.planned_date});
+     if (nextDate) {
+       const exists = await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND template_id=? AND planned_date=?').bind(u.id,rootId,nextDate).first();
+       if (!exists) await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,hard_deadline,category_id,project_id,start_time,end_time,duration_minutes,recurrence_frequency,recurrence_interval,recurrence_days,recurrence_end,reminder_minutes,notes,occurrence_date,template_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+         .bind(crypto.randomUUID(),u.id,root.workspace_id,root.title,root.details,'not_started',root.priority,nextDate,root.hard_deadline,root.category_id,root.project_id,root.start_time,root.end_time,root.duration_minutes,root.recurrence_frequency,root.recurrence_interval,root.recurrence_days,root.recurrence_end,root.reminder_minutes,root.notes,nextDate,rootId).run();
+     }
+   }
+ }
+ return c.json({ok:true});
 });
 app.delete('/api/tasks/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM tasks WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
 app.get('/api/tasks/:id/subtasks',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const {results}=await c.env.DB.prepare('SELECT * FROM task_subtasks WHERE user_id=? AND task_id=? ORDER BY sort_order,created_at').bind(u.id,c.req.param('id')).all();return c.json({subtasks:results});});
@@ -147,7 +189,12 @@ app.post('/api/tasks/:id/subtasks',async(c)=>{const u=await requireUser(c);if(!u
 app.patch('/api/subtasks/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const sets:string[]=[];const vals:unknown[]=[];if(b.title!==undefined){sets.push('title=?');vals.push(String(b.title));}if(b.status!==undefined&&statuses.includes(b.status)){sets.push('status=?');vals.push(b.status);}if(b.plannedDate!==undefined){sets.push('planned_date=?');vals.push(b.plannedDate);}if(!sets.length)return c.json({error:'No changes'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(c.req.param('id'),u.id);await c.env.DB.prepare(`UPDATE task_subtasks SET ${sets.join(',')} WHERE id=? AND user_id=?`).bind(...vals).run();return c.json({ok:true});});
 app.delete('/api/subtasks/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM task_subtasks WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
 
-// Routines and check-in history
+
+app.get('/api/tasks/:id/history',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const {results}=await c.env.DB.prepare('SELECT * FROM task_history WHERE user_id=? AND task_id=? ORDER BY created_at DESC').bind(u.id,c.req.param('id')).all();return c.json({history:results});});
+app.get('/api/tasks/:id/dependencies',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const {results}=await c.env.DB.prepare('SELECT d.id,d.depends_on_task_id,t.title,t.status FROM task_dependencies d JOIN tasks t ON t.id=d.depends_on_task_id WHERE d.user_id=? AND d.task_id=?').bind(u.id,c.req.param('id')).all();return c.json({dependencies:results});});
+app.post('/api/tasks/:id/dependencies',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const taskId=c.req.param('id');if(taskId===b.dependsOnTaskId)return c.json({error:'A task cannot depend on itself.'},400);const a=await c.env.DB.prepare('SELECT id FROM tasks WHERE id=? AND user_id=?').bind(taskId,u.id).first();const d=await c.env.DB.prepare('SELECT id FROM tasks WHERE id=? AND user_id=?').bind(b.dependsOnTaskId,u.id).first();if(!a||!d)return c.json({error:'Both tasks must belong to your account.'},400);await c.env.DB.prepare('INSERT OR IGNORE INTO task_dependencies(id,user_id,task_id,depends_on_task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,taskId,b.dependsOnTaskId).run();return c.json({ok:true},201);});
+app.delete('/api/dependencies/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM task_dependencies WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
+\n// Routines and check-in history
 app.get('/api/routines',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM routines WHERE user_id=? AND workspace_id=? ORDER BY active DESC,title':'SELECT * FROM routines WHERE user_id=? ORDER BY active DESC,title';const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({routines:results});});
 app.post('/api/routines',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title)return c.json({error:'Routine name is required.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,category_id,title,description,frequency,interval_value,weekdays,start_date,end_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,b.categoryId||null,title,b.description||null,b.frequency||'daily',Math.max(1,Number(b.intervalValue)||1),JSON.stringify(b.weekdays||[]),b.startDate||new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),b.endDate||null,b.scheduledTime||null,b.durationMinutes||null,b.reminderMinutes??null).run();return c.json({routine:{id,title}},201);});
 app.patch('/api/routines/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const map:{[k:string]:string}={title:'title',description:'description',frequency:'frequency',intervalValue:'interval_value',weekdays:'weekdays',scheduledTime:'scheduled_time',durationMinutes:'duration_minutes',reminderMinutes:'reminder_minutes',active:'active',endDate:'end_date'};const sets:string[]=[];const vals:unknown[]=[];for(const [k,col] of Object.entries(map)){if(b[k]!==undefined){sets.push(col+'=?');vals.push(k==='weekdays'?JSON.stringify(b[k]):k==='active'?(b[k]?1:0):b[k]);}}if(!sets.length)return c.json({error:'No changes'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(c.req.param('id'),u.id);await c.env.DB.prepare(`UPDATE routines SET ${sets.join(',')} WHERE id=? AND user_id=?`).bind(...vals).run();return c.json({ok:true});});
