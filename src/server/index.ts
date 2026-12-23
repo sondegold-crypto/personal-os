@@ -323,11 +323,19 @@ app.post('/api/context/suggestions',async(c)=>{
   if(timeMatch){let h=Number(timeMatch[1])%12;if(timeMatch[3]==='pm')h+=12;scheduledTime=String(h).padStart(2,'0')+':'+String(timeMatch[2]||'00').padStart(2,'0');}
   const durationMatch=lower.match(/\b(\d{1,3})\s*(minutes?|mins?|hours?|hrs?)\b/);
   const durationMinutes=durationMatch?Number(durationMatch[1])*(/hour|hr/.test(durationMatch[2])?60:1):null;
+  const today=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Lagos'}));today.setHours(0,0,0,0);
+  const iso=(d:Date)=>{const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return y+'-'+m+'-'+day;};
+  let plannedDate:string|null=null;
+  if(/\btoday\b/.test(lower))plannedDate=iso(today);
+  else if(/\btomorrow\b/.test(lower)){const d=new Date(today);d.setDate(d.getDate()+1);plannedDate=iso(d);}
+  else if(/\bnext week\b/.test(lower)){const d=new Date(today);d.setDate(d.getDate()+7);plannedDate=iso(d);}
+  else {const dateMatch=lower.match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?\b/);if(dateMatch){const a=Number(dateMatch[1]),b=Number(dateMatch[2]),year=dateMatch[3]?Number(dateMatch[3].length===2?'20'+dateMatch[3]:dateMatch[3]):today.getFullYear();const d=new Date(year,a-1,b);if(d.getFullYear()===year&&d.getMonth()===a-1&&d.getDate()===b)plannedDate=iso(d);}}
+  const priority=/\b(urgent|immediately|asap|critical)\b/.test(lower)?'urgent':/\b(high priority|important)\b/.test(lower)?'high':'medium';
   let title=line.replace(/^\s*(i want to|i need to|i should|i must|i plan to|my goal is to|my routine is to)\s*/i,'').trim();
   title=title.replace(/\s+(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|monthly|every month|regularly|twice a week|twice weekly|three times a week|weekdays|every weekday|on weekdays|every other day|every \d+ days|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday).*)$/i,'').trim();
   if(title.length<4)title=line;
   const key=kind+':'+title.toLowerCase();if(seen.has(key))continue;seen.add(key);
-  suggestions.push({id:crypto.randomUUID(),title:title.slice(0,180),kind,selected:true,description:line,frequency,intervalValue,weekdays,scheduledTime,durationMinutes});
+  suggestions.push({id:crypto.randomUUID(),title:title.slice(0,180),kind,selected:true,description:line,frequency,intervalValue,weekdays,scheduledTime,durationMinutes,plannedDate,priority});
   if(suggestions.length>=30)break;
  }
  return c.json({suggestions,analysedEntries:stored.length,usedSavedContext:stored.length>0});
@@ -343,7 +351,7 @@ app.post('/api/context/suggestions/implement',async(c)=>{
    await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,frequency,interval,JSON.stringify(Array.isArray(item.weekdays)?item.weekdays:[]),item.startDate||new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),item.scheduledTime||null,item.durationMinutes||null).run();
   }
   else if(item.kind==='project'){await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'active').run();}
-  else {await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'not_started','medium',item.plannedDate||null).run();await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();}
+  else {await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'not_started',['low','medium','high','urgent'].includes(item.priority)?item.priority:'medium',item.plannedDate||null).run();await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();}
   created++;
  }
  return c.json({ok:true,created});
