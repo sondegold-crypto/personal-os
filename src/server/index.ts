@@ -452,7 +452,28 @@ app.post('/api/ask',async(c)=>{
   c.env.DB.prepare("SELECT title,description,frequency,weekdays,scheduled_time,active,updated_at,workspace_id FROM routines WHERE user_id=?"+workspaceScope+" AND ("+where(['title','description'])+") ORDER BY active DESC,title LIMIT 15").bind(...scopedValues,...values(['title','description'])).all(),
   c.env.DB.prepare("SELECT title,description,status,target_date,created_at,workspace_id FROM projects WHERE user_id=?"+workspaceScope+" AND ("+where(['title','description'])+") ORDER BY created_at DESC LIMIT 15").bind(...scopedValues,...values(['title','description'])).all()
  ]);
- const results={tasks:tasks.results,daylogs:logs.results,context:contexts.results,records:records.results,routines:routines.results,projects:projects.results};
+ const relationshipStop=new Set(['about','above','after','again','also','and','are','because','been','before','being','between','both','could','did','does','doing','done','each','from','have','having','here','into','just','more','most','other','our','over','same','should','some','such','than','that','their','them','then','there','these','they','this','those','through','under','until','very','was','were','what','when','where','which','while','will','with','would','your']);
+ const relationshipTokens=(value:string)=>[...new Set((value.toLowerCase().match(/[a-z0-9]{3,}/g)||[]).filter((x:string)=>!relationshipStop.has(x)))];
+ const related:any[]=[];
+ for(const context of contexts.results||[]){
+  const base=relationshipTokens(String(context.title||'')+' '+String(context.body||''));
+  if(base.length<2)continue;
+  const candidates:any[]=[
+   ...(tasks.results||[]).map((x:any)=>({...x,kind:'task',text:[x.title,x.details].filter(Boolean).join(' ')})),
+   ...(projects.results||[]).map((x:any)=>({...x,kind:'project',text:[x.title,x.description].filter(Boolean).join(' ')})),
+   ...(routines.results||[]).map((x:any)=>({...x,kind:'routine',text:[x.title,x.description].filter(Boolean).join(' ')})),
+   ...(records.results||[]).map((x:any)=>({...x,kind:'record',text:[x.title,x.body].filter(Boolean).join(' ')}))
+  ];
+  for(const item of candidates){
+   if(context.workspace_id&&item.workspace_id&&context.workspace_id!==item.workspace_id)continue;
+   const shared=base.filter((term:string)=>relationshipTokens(item.text||'').includes(term));
+   if(shared.length<2)continue;
+   related.push({contextTitle:context.title,itemTitle:item.title,kind:item.kind,status:item.status||null,plannedDate:item.planned_date||item.target_date||null,sharedTerms:shared.slice(0,5)});
+  }
+ }
+ const relatedUnique:any[]=[],relatedSeen=new Set<string>();
+ for(const link of related){const key=link.kind+':'+link.itemTitle+':'+link.contextTitle;if(relatedSeen.has(key))continue;relatedSeen.add(key);relatedUnique.push(link);if(relatedUnique.length>=20)break;}
+ const results={tasks:tasks.results,daylogs:logs.results,context:contexts.results,records:records.results,routines:routines.results,projects:projects.results,related:relatedUnique};
  const count=Object.values(results).reduce((n:any,items:any)=>n+items.length,0);
  return c.json({question,searchTerms:terms,results,message:count?'I found matching records across your Personal OS. Check each record and its status before treating it as completed.':'I could not find a matching record. That does not prove it did not happen, it means Personal OS has no matching record yet.'});
 });
