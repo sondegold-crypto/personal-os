@@ -249,7 +249,7 @@ app.post('/api/context/suggestions',async(c)=>{
  const weekdayMap:any={monday:0,tuesday:1,wednesday:2,thursday:3,friday:4,saturday:5,sunday:6,mon:0,tue:1,wed:2,thu:3,fri:4,sat:5,sun:6};
  for(const line of lines){
   const lower=line.toLowerCase();
-  const isRoutine=/\b(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|twice a week|twice weekly|three times a week|monthly|every month|weekdays|every weekday|on weekdays|every other day|every \d+ days|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)|routine|regularly)\\b/.test(lower);
+  const isRoutine=/\b(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|twice a week|twice weekly|three times a week|monthly|every month|weekdays|every weekday|on weekdays|every other day|every \d+ days|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)|routine|regularly)\b/.test(lower);
   const isProject=/\b(long.term goal|goal|aim to|work towards|build|launch|develop|establish|complete a project)\b/.test(lower);
   const isAction=/\b(need to|must|should|plan to|planned to|remember to|follow up|prepare|submit|finish|complete|attend|call|send|write|create|review|study|practise|practice|register|pay|buy|book|deliver|meet)\b/.test(lower);
   if(!isRoutine&&!isProject&&!isAction)continue;
