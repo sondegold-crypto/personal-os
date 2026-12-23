@@ -215,7 +215,7 @@ app.post('/api/daylogs',async(c)=>{const u=await requireUser(c);if(!u)return c.j
 app.get('/api/context',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const wid=c.req.query('workspaceId');
- const q=wid?'SELECT * FROM context_entries WHERE user_id=? AND workspace_id=? ORDER BY updated_at DESC':'SELECT * FROM context_entries WHERE user_id=? AND workspace_id IS NULL ORDER BY updated_at DESC';
+ const q=wid?'SELECT *, CASE WHEN workspace_id IS NULL THEN \'personal\' ELSE \'workspace\' END AS context_scope FROM context_entries WHERE user_id=? AND (workspace_id IS NULL OR workspace_id=?) ORDER BY updated_at DESC':'SELECT *, \'personal\' AS context_scope FROM context_entries WHERE user_id=? AND workspace_id IS NULL ORDER BY updated_at DESC';
  const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();
  return c.json({entries:results});
 });
@@ -225,7 +225,7 @@ app.post('/api/context',async(c)=>{
  if(!title||!body)return c.json({error:'Add a title and some context first.'},400);
  if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
  const id=crypto.randomUUID();
- await c.env.DB.prepare('INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type) VALUES(?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,body,b.entryType||'context').run();
+ await c.env.DB.prepare('INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type,source_file_name,source_mime_type) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,body,b.entryType||'context',b.fileName||null,b.mimeType||null).run();
  return c.json({entry:{id,title,body,workspace_id:b.workspaceId||null,entry_type:b.entryType||'context'}},201);
 });
 app.patch('/api/context/:id',async(c)=>{
