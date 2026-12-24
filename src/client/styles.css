@@ -196,3 +196,13 @@
 .life-setup-complete>svg{color:#4a6444;margin:0 auto 10px}
 .life-setup-complete .form-two{max-width:520px;margin:18px auto 0}
 @media(max-width:650px){.life-area-row,.life-action-row{grid-template-columns:1fr;gap:9px}.life-action-row{grid-template-columns:minmax(0,1fr) 30px}.life-action-row>.suggestion-keep{grid-column:1/-1}.life-area-row>.review-tag{justify-self:start}.life-setup-footer{flex-direction:column}.life-setup-source{min-height:300px}.life-setup-intro{padding:14px}}
+
+
+.daylog-smart-suggestion{border:1px solid var(--line,#e5e7eb);border-radius:12px;padding:14px;margin:12px 0;background:var(--surface,#fff)}
+.daylog-smart-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
+.daylog-smart-head label{display:flex;align-items:center;gap:8px;font-weight:600}
+.daylog-smart-suggestion .field-label{display:block;margin:10px 0;font-size:13px;font-weight:600}
+.daylog-smart-suggestion input:not([type=checkbox]),.daylog-smart-suggestion textarea,.daylog-smart-suggestion select{display:block;width:100%;margin-top:6px;padding:10px;border:1px solid var(--line,#d8ddd8);border-radius:8px;background:var(--background,#fff);color:inherit;font:inherit}
+.daylog-edit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.daylog-evidence{font-size:12px;color:var(--muted,#68736b);margin:8px 0}
+@media(max-width:640px){.daylog-edit-fields{grid-template-columns:1fr}}
