@@ -714,7 +714,7 @@ app.post('/api/life-setup/implement',async(c)=>{
   const resolvedWid=key?workspaceIds[key]||null:null;
   if(key&&!resolvedWid){errors.push(kind+' "'+title+'": workspace "'+String(item.workspaceKey)+'" was not created or could not be found, so this item was not placed in Personal by mistake.');continue;}
   const normalizedTitle=normalise(title);
-  if(pools[kind].has(normalizedTitle)){skipped[kind]++;continue;}
+  if(pools[kind].has(normalizedTitle)){skipped[kind==='routine'?'routines':kind==='project'?'projects':'tasks']++;continue;}
   try{
    const id=crypto.randomUUID();
    if(kind==='routine'){
