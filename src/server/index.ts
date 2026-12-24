@@ -736,6 +736,105 @@ app.post('/api/life-setup/implement',async(c)=>{
  return c.json({ok:errors.length===0,created,skipped,total,skippedTotal,errors,workspaceIds});
 });
 
+
+app.post('/api/life-setup/populate-saved-context',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const master=await c.env.DB.prepare("SELECT body FROM context_entries WHERE user_id=? AND workspace_id IS NULL AND title='Life setup master context' ORDER BY updated_at DESC LIMIT 1").bind(u.id).first<any>();
+ if(!master?.body)return c.json({error:'I could not find your saved Life Setup context. Open Life Setup and save your source information first.'},404);
+ const source=String(master.body),lower=source.toLowerCase();
+ const areas=[
+  {name:'Academics',description:'Courses, lecture materials, past questions, study sessions, topic coverage and academic targets.',color:'#4A6444',keys:['academics','futa','course','lecture','study','cgpa']},
+  {name:'TEDxFUTA',description:'TEDxFUTA 2027 publicity, marketing, team coordination, representatives, content and reporting.',color:'#B56B45',keys:['tedx','publicity','marketing','representatives']},
+  {name:'Rhema Media',description:'Rhema Campus Fellowship media responsibilities, service content, meetings and member development.',color:'#D6A62E',keys:['rhema','fellowship','media unit','connect','digest']},
+  {name:'Wonders Foundation',description:'Foundation planning, monthly community events, team operations and SOPs.',color:'#8C6A9D',keys:['wonders','foundation','give away','monthly event']},
+  {name:'Business',description:'Business operations, WhatsApp promotion, sales, content and business development.',color:'#477A82',keys:['business','whatsapp','capcut','snacks','foodstuffs','electronics']},
+  {name:'Ilé Ìtùnù',description:'Elderly care home intern coordination and social media support.',color:'#A87965',keys:['ilé ìtùnù','ile itunu','elderly care','interns']},
+  {name:'Personal Development',description:'Speaking, grammar, Chinese, business learning, curiosity topics and technical learning.',color:'#66805D',keys:['personal development','chinese','grammar','black holes','solar','construction','speaking']}
+ ];
+ const projects=[
+  ['Academics','Academic semester plan','Track all 10 courses, lecture coverage, past-question practice, topic mastery and the 5.00 semester GPA target.'],
+  ['TEDxFUTA','TEDxFUTA 2027 publicity and marketing campaign','Coordinate the publicity team, representatives, content, social channels, email campaigns and event promotion for 13 February 2027.'],
+  ['Rhema Media','Rhema Media Unit operations and content','Plan service content, coordinate the media team, run unit meetings and support member development.'],
+  ['Wonders Foundation','Wonders Foundation launch and community events','Build the team operating system, define responsibilities and plan monthly give-away and affordable resale events.'],
+  ['Business','Business promotion and operations','Coordinate WhatsApp promotion and content for CapCut services, snacks and foodstuffs, home essentials and electronics.'],
+  ['Ilé Ìtùnù','Ilé Ìtùnù intern coordination and content support','Coordinate interns and support social media strategy and content calendars.'],
+  ['Personal Development','Personal learning programme','Build consistent learning across speaking, grammar, Chinese, business, curiosity topics and construction and solar materials.']
+ ];
+ const tasks=[
+  ['Academics','Review each lecture within 24 hours','After each lecture, organise notes, write a short recall summary and list unclear concepts.','high'],
+  ['Academics','Practise past questions for CSC309','Work through questions on topics already covered and record mistakes.','high'],
+  ['Academics','Practise past questions for CSC315','Practise calculations and data interpretation, then correct errors.','high'],
+  ['Academics','Practise problems for CSC307','Work through proofs and discrete structures problems.','high'],
+  ['Academics','Study and practise IFT303','Review operating systems concepts and solve related questions.','high'],
+  ['Academics','Update course topic coverage','Record topics as not started, learning, practised or mastered.','medium'],
+  ['TEDxFUTA','Prepare TEDxFUTA weekly team plan','Set weekly goals, owners, deliverables, due dates, reporting days and report formats after the Saturday meeting.','high'],
+  ['TEDxFUTA','Check in with TEDxFUTA representatives','Coordinate representatives and track progress toward the weekly flyer-sharing target.','high'],
+  ['TEDxFUTA','Review TEDxFUTA team execution','Follow up on social media, community, email, research and assistant responsibilities.','high'],
+  ['TEDxFUTA','Review TEDxFUTA content calendars','Ensure calendars are ready by Thursday and notify content, video and design leads.','medium'],
+  ['TEDxFUTA','Recruit and onboard TEDxFUTA team members','Keep openings visible, assign new members to departments and share their role details.','medium'],
+  ['Rhema Media','Plan and prepare Rhema service content','Prepare designs, videos and captions at least two days before each service.','high'],
+  ['Rhema Media','Publish Tuesday Connect content','Prepare and publish the Tuesday service content by 4pm on the service day.','high'],
+  ['Rhema Media','Publish Thursday Digest content','Prepare and publish the Thursday service content by 4pm on the service day.','high'],
+  ['Rhema Media','Finalise Sunday service content','Complete and schedule Sunday service content by Saturday.','high'],
+  ['Rhema Media','Clarify Media Unit roles and member development','Review role ownership, expectations and member growth needs.','medium'],
+  ['Wonders Foundation','Define Wonders Foundation team responsibilities','List the roles, owners and responsibilities required to run the foundation.','high'],
+  ['Wonders Foundation','Develop Wonders Foundation operating procedures','Draft the processes and SOPs for receiving, sorting, giving away and selling items affordably.','high'],
+  ['Wonders Foundation','Plan the next community give-away event','Define the event format, collection process, venue needs, team and promotion plan.','high'],
+  ['Business','Plan daily WhatsApp business promotion','Prepare status updates and group promotion for each active business.','medium'],
+  ['Business','Batch-shoot business and personal content','Choose a batch-shoot day, prepare ideas and record content for scheduled publishing.','medium'],
+  ['Business','Plan daily business-building vlog content','Capture progress and lessons from building and operating businesses.','medium'],
+  ['Ilé Ìtùnù','Coordinate Ilé Ìtùnù interns','Track intern responsibilities, follow-ups and any support they need.','medium'],
+  ['Ilé Ìtùnù','Review Ilé Ìtùnù social media content needs','Identify content priorities and prepare a suitable content calendar when needed.','low'],
+  ['Personal Development','Practise organised speaking','Work on structuring thoughts clearly and reducing rambling.','medium'],
+  ['Personal Development','Study grammar','Complete a focused grammar lesson and practise using the concept.','medium'],
+  ['Personal Development','Learn 10 Chinese words','Study ten words and revise previously learned vocabulary.','medium'],
+  ['Personal Development','Study a business or business leader','Research one business, leader or business model and record key lessons.','medium'],
+  ['Personal Development','Study construction and solar raw materials','Learn material uses, quality indicators and how to distinguish genuine materials.','medium']
+ ];
+ const routines=[
+  ['Business','Promote active businesses on WhatsApp','daily',[],null,null,'Share relevant business updates through WhatsApp statuses and groups.'],
+  ['Business','Create or publish daily content','daily',[],null,null,'Maintain the daily content creation and publishing practice.'],
+  ['Rhema Media','Prepare content ahead of Tuesday Connect','weekly',[6],null,null,'Prepare Tuesday service content at least two days ahead, on Sunday.'],
+  ['Rhema Media','Prepare content ahead of Thursday Digest','weekly',[1],null,null,'Prepare Thursday service content at least two days ahead, on Tuesday.'],
+  ['Rhema Media','Prepare content ahead of Sunday service','weekly',[4],null,null,'Prepare Sunday service content at least two days ahead, on Friday.'],
+  ['Rhema Media','Attend Rhema Media Unit meeting','weekly',[5],'16:00',180,'Saturday unit meeting, 4pm to 7pm.'],
+  ['Rhema Media','Attend Thursday Media Unit class','weekly',[3],null,null,'Thursday night class, exact time not specified.'],
+  ['TEDxFUTA','Attend TEDxFUTA team meeting','weekly',[0],'20:00',120,'Monday team meeting, around 8pm.'],
+  ['TEDxFUTA','Attend TEDxFUTA representatives meeting','weekly',[5],'21:00',120,'Saturday team meeting, around 9pm.'],
+  ['Personal Development','Learn Chinese vocabulary','daily',[],null,15,'Learn and review ten Chinese words.']
+ ];
+ const workspaceIds={},created={workspaces:0,projects:0,tasks:0,routines:0,records:0},skipped={projects:0,tasks:0,routines:0};
+ for(const area of areas){
+  if(!area.keys.some(k=>lower.includes(k)))continue;
+  let w=await c.env.DB.prepare('SELECT id FROM workspaces WHERE user_id=? AND lower(name)=lower(?) LIMIT 1').bind(u.id,area.name).first<any>();
+  if(!w){const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO workspaces(id,user_id,name,description,color,icon,timezone) VALUES(?,?,?,?,?,?,?)').bind(id,u.id,area.name,area.description,area.color,'folder','Africa/Lagos').run();w={id};created.workspaces++;}
+  workspaceIds[area.name]=w.id;
+  const rec=await c.env.DB.prepare("SELECT id FROM workspace_records WHERE user_id=? AND workspace_id=? AND title='Life setup context' LIMIT 1").bind(u.id,w.id).first();
+  if(!rec){const lines=source.split(/\n+/).filter((line:string)=>area.keys.some(k=>line.toLowerCase().includes(k)));await c.env.DB.prepare("INSERT INTO workspace_records(id,user_id,workspace_id,title,body,record_type) VALUES(?,?,?,?,?,?)").bind(crypto.randomUUID(),u.id,w.id,'Life setup context',area.description+'\n\n'+lines.join('\n'),'context').run();created.records++;}
+ }
+ const norm=(v:string)=>v.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+ for(const [area,title,description] of projects){
+  const wid=workspaceIds[area];if(!wid)continue;
+  const old=await c.env.DB.prepare('SELECT id FROM projects WHERE user_id=? AND workspace_id=? AND lower(title)=lower(?) LIMIT 1').bind(u.id,wid,title).first();
+  if(old){skipped.projects++;continue;}
+  await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,wid,title,description,'active').run();created.projects++;
+ }
+ for(const [area,title,details,priority] of tasks){
+  const wid=workspaceIds[area];if(!wid)continue;
+  const old=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND workspace_id=? AND lower(title)=lower(?) LIMIT 1').bind(u.id,wid,title).first();
+  if(old){skipped.tasks++;continue;}
+  const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority) VALUES(?,?,?,?,?,?,?)').bind(id,u.id,wid,title,details,'not_started',priority).run();
+  await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from the saved Life Setup context').run();created.tasks++;
+ }
+ for(const [area,title,description,frequency,weekdays,time,duration] of routines){
+  const wid=workspaceIds[area];if(!wid)continue;
+  const old=await c.env.DB.prepare('SELECT id FROM routines WHERE user_id=? AND workspace_id=? AND lower(title)=lower(?) LIMIT 1').bind(u.id,wid,title).first();
+  if(old){skipped.routines++;continue;}
+  await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,wid,title,description,frequency,1,JSON.stringify(weekdays),new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),time,duration,15).run();created.routines++;
+ }
+ return c.json({ok:true,created,skipped,workspaceCount:Object.keys(workspaceIds).length,message:'Created missing foundational items from your saved Life Setup context. Existing matching items were left unchanged.'});
+});
+
 app.post('/api/ask',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const b=await c.req.json<any>();const question=String(b.question||'').trim();if(!question)return c.json({error:'Ask a question first.'},400);
