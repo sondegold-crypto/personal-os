@@ -432,25 +432,32 @@ app.post('/api/context/suggestions',async(c)=>{
  let clarifyingQuestions:string[]=[];
  if(c.env.AI){
   try{
+   const [allWorkspaces,existingContexts]=await Promise.all([
+    c.env.DB.prepare("SELECT name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
+    c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 80").bind(u.id).all()
+   ]);
    const existingSnapshot={
-    tasks:(existingTasks.results||[]).slice(0,80).map((x:any)=>({title:x.title,status:x.status,plannedDate:x.planned_date})),
-    routines:(existingRoutines.results||[]).slice(0,60).map((x:any)=>({title:x.title,frequency:x.frequency,scheduledTime:x.scheduled_time})),
-    projects:(existingProjects.results||[]).slice(0,40).map((x:any)=>({title:x.title,status:x.status}))
+    workspaces:(allWorkspaces.results||[]).map((x:any)=>({name:x.name,description:x.description})),
+    context:(existingContexts.results||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,1800),scope:x.workspace_id?'workspace':'personal'})),
+    tasks:(existingTasks.results||[]).slice(0,160).map((x:any)=>({title:x.title,status:x.status,plannedDate:x.planned_date,hardDeadline:x.hard_deadline,workspaceId:x.workspace_id})),
+    routines:(existingRoutines.results||[]).slice(0,100).map((x:any)=>({title:x.title,frequency:x.frequency,scheduledTime:x.scheduled_time,workspaceId:x.workspace_id})),
+    projects:(existingProjects.results||[]).slice(0,80).map((x:any)=>({title:x.title,status:x.status,targetDate:x.target_date,workspaceId:x.workspace_id}))
    };
    const systemPrompt=[
-    'You are the planning and context-intelligence engine inside a personal productivity system.',
-    'Read the supplied life context as a whole. Understand sections, roles, responsibilities, recurring commitments, one-off actions, active projects, deadlines, preparation requirements, schedules and constraints.',
-    'Do not simply copy sentences into task titles. Convert genuine responsibilities into short, clear, executable items.',
-    'Do not invent facts, dates, times, durations, recurrence, people, progress or commitments. Use null when the source does not provide a value.',
-    'A responsibility is not automatically a task. Create a routine only when the source clearly describes something repeated or a fixed recurring commitment.',
-    'For explicit deadlines, propose a sensible preparation and final-review chain only when the source supports it. Keep the final submission as a separate task and set hardDeadline only when the source states a real deadline.',
-    'Do not create tasks for completed work, aspirations without a concrete next action, preferences, or background facts.',
-    'Match every item to one of these workspace names when the source section supports it: Academics, TEDxFUTA, Rhema Media, Wonders Foundation, Business, Ilé Ìtùnù, Personal Development. Otherwise use an empty workspaceKey.',
-    'Compare the existing items and avoid duplicates. Do not create a second item for the same responsibility under a different wording.',
-    'Dates must use YYYY-MM-DD and Africa/Lagos local time. Weekdays use Monday=0 through Sunday=6.',
+    'You are the planning and context-intelligence engine inside a personal productivity system. Your job is to build a coherent operating plan from the whole source, not extract isolated keywords.',
+    'Read all sections together and identify the person\'s life areas, roles, people they coordinate, recurring commitments, deliverables, projects, goals, deadlines, preparation lead times, dependencies, fixed events and time constraints.',
+    'First understand the relationship between each role, responsibility, event and deliverable. Group related actions under the same project or workspace. Do not treat every sentence or every role description as a separate task.',
+    'Turn responsibilities into clear actions only when there is a useful next step. Keep background information, achievements, preferences and completed work as context rather than creating tasks.',
+    'Build a preparation sequence for a stated deliverable when the source gives a deadline or a clear lead-time requirement. Use distinct preparation, review and delivery tasks where useful. Never invent a deadline. If the deadline is known but the preparation date is not, propose a reasonable editable preparation date and explain that it is a suggested lead time, not a stated commitment.',
+    'Respect time constraints. Do not schedule study or work inside stated classes, church, meetings, sleep or other fixed commitments. If the source does not provide enough schedule detail, leave the time null and ask a concise clarifying question.',
+    'Create routines only for clearly recurring activities. If recurrence is clear but weekdays are not, do not fabricate weekdays. Ask a clarifying question and omit the routine until the user confirms its schedule.',
+    'Distinguish fixed commitments from flexible work. Do not propose moving fixed commitments. Do not assume a task is complete from a future plan or a stated intention.',
+    'Compare every proposal against existing workspaces, context, tasks, routines and projects. Match equivalent items even when wording differs. Prefer updating or linking conceptually to an existing item over proposing a duplicate. If an existing item may be related but the match is uncertain, ask a question.',
+    'Use the existing workspace names when they fit. Existing workspace list is authoritative. Use an empty workspaceKey only when no existing workspace fits. Do not invent a new workspace name.',
+    'For each proposal include exact source evidence, a concise reason, confidence and any assumption. Keep dates YYYY-MM-DD in Africa/Lagos time. Weekdays use Monday=0 through Sunday=6.',
     'Return only valid JSON, no markdown and no explanation outside JSON.',
-    'Return this shape: {"summary":"short summary","clarifyingQuestions":["..."],"suggestions":[{"title":"...","kind":"task|routine|project","description":"...","sourceEvidence":"short exact quote from source","reason":"why this belongs in the plan","confidence":"high|medium|low","workspaceKey":"...","priority":"low|medium|high|urgent","plannedDate":null,"hardDeadline":null,"frequency":null,"intervalValue":1,"weekdays":[],"scheduledTime":null,"durationMinutes":null}]}',
-    'Limit suggestions to the most useful 40 items. Prefer high-confidence actions. Never turn every sentence into a task.'
+    'Return this shape: {"summary":"short summary of the interpreted life system","clarifyingQuestions":["one focused question at a time where possible"],"suggestions":[{"title":"...","kind":"task|routine|project","description":"...","sourceEvidence":"short exact quote from source","reason":"why this belongs in the plan, including any assumption","confidence":"high|medium|low","workspaceKey":"...","priority":"low|medium|high|urgent","plannedDate":null,"hardDeadline":null,"frequency":null,"intervalValue":1,"weekdays":[],"scheduledTime":null,"durationMinutes":null}]}',
+    'Limit suggestions to the 40 most useful, actionable items. Prefer fewer accurate proposals over many weak ones. Do not generate generic tasks such as manage my life, stay organised or keep improving.'
    ].join(' ');
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
    const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:systemPrompt},{role:'user',content:prompt}],temperature:0.1,max_tokens:6500,response_format:{type:'json_object'}});
