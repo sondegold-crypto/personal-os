@@ -344,6 +344,75 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
 });
 
 
+
+// Schedule intelligence. Suggestions are reviewed before any task or date changes.
+app.post('/api/planning/proposals',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const [taskRows,routineRows,workspaceRows]=await Promise.all([
+  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 220").bind(u.id).all<any>(),
+  c.env.DB.prepare("SELECT title,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 100").bind(u.id).all<any>(),
+  c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all<any>()
+ ]);
+ const now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),part=(k:string)=>parts.find(x=>x.type===k)?.value||'';
+ const today=part('year')+'-'+part('month')+'-'+part('day');
+ if(!c.env.AI)return c.json({error:'Schedule intelligence is unavailable right now. Your tasks have not changed.'},503);
+ const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[]});
+ try{
+  const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
+   {role:'system',content:[
+    'You are a careful personal schedule planner. Return only JSON: {"summary":"...","suggestions":[{"action":"reschedule|create_task","title":"...","taskId":"existing task id for reschedule, otherwise null","plannedDate":"YYYY-MM-DD","startTime":"HH:MM or null","endTime":"HH:MM or null","durationMinutes":number or null,"priority":"low|medium|high|urgent","workspaceId":"valid supplied workspace id or null","relatedTaskId":"existing task id this preparation supports, or null","reason":"...","sourceEvidence":"...","confidence":"high|medium|low"}]}.',
+    'Plan the next seven days from the supplied today date, using Africa/Lagos. Respect existing scheduled tasks with start/end times and active routines as unavailable blocks. Do not move fixed commitments, routines, or tasks with hard deadlines unless the user explicitly asks. Do not place overlapping timed work. Leave realistic breaks and avoid filling every available hour.',
+    'Prioritise hard deadlines, overdue work, high and urgent priority, dependencies and the user context represented by task details. Keep existing task dates when feasible. Reschedule only when there is a clear conflict, overload, overdue item or better-supported date. Do not invent hard deadlines or times.',
+    'For tasks with hard deadlines, consider useful preparation steps 1-3 days before the deadline when there is enough information. Create preparation tasks only when the task details support a real preparation action. Do not create generic reminders or duplicate existing tasks. Each preparation task must have relatedTaskId set to the main task ID, and must be scheduled before the main task.',
+    'Do not move tasks earlier than today. Do not schedule more than 8 hours of flexible work in one day. Do not create more than 18 suggestions. If information is insufficient, return fewer suggestions and explain what is missing in summary. Use only supplied task and workspace IDs.'
+   ].join(' ')},
+   {role:'user',content:prompt}
+  ],temperature:0.1,max_tokens:4200,response_format:{type:'json_object'}});
+  const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
+  const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('No structured response');
+  const parsed=JSON.parse(match[0]),validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
+  const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,18).map((x:any)=>{
+   const action=x.action==='reschedule'?'reschedule':'create_task';
+   const date=typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)&&x.plannedDate>=today?x.plannedDate:null;
+   const taskId=validTasks.has(x.taskId)?x.taskId:null,relatedTaskId=validTasks.has(x.relatedTaskId)?x.relatedTaskId:null;
+   const workspaceId=validWorkspaces.has(x.workspaceId)?x.workspaceId:(taskId?(taskRows.results||[]).find((t:any)=>t.id===taskId)?.workspace_id||null:relatedTaskId?(taskRows.results||[]).find((t:any)=>t.id===relatedTaskId)?.workspace_id||null:null);
+   return {id:crypto.randomUUID(),action,title:String(x.title||'').trim().slice(0,180),taskId:action==='reschedule'?taskId:null,plannedDate:date,startTime:typeof x.startTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime)?x.startTime:null,endTime:typeof x.endTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime)?x.endTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId,relatedTaskId,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,240),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:true};
+  }).filter((x:any)=>x.title&&x.plannedDate&&(x.action!=='reschedule'||!!x.taskId)&&(x.action!=='create_task'||x.title.length>=3));
+  return c.json({analysisMode:'ai',summary:String(parsed.summary||'Review these schedule suggestions before applying them.'),suggestions});
+ }catch(e){return c.json({error:'I could not create a reliable schedule proposal. Your existing tasks remain unchanged. Try again shortly.'},503);}
+});
+app.post('/api/planning/implement',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>(),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved).slice(0,18):[];
+ if(!items.length)return c.json({error:'Select at least one schedule suggestion.'},400);
+ let updated=0,created=0,linked=0,skipped=0;
+ for(const item of items){
+  const date=typeof item.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.plannedDate)?item.plannedDate:null;
+  if(!date){skipped++;continue;}
+  if(item.action==='reschedule'){
+   const old=await c.env.DB.prepare('SELECT * FROM tasks WHERE id=? AND user_id=?').bind(String(item.taskId||''),u.id).first<any>();
+   if(!old){skipped++;continue;}
+   const sets=['planned_date=?','updated_at=CURRENT_TIMESTAMP'],vals:any[]=[date];
+   if(item.startTime!==undefined) {sets.push('start_time=?');vals.push(item.startTime||null);}
+   if(item.endTime!==undefined) {sets.push('end_time=?');vals.push(item.endTime||null);}
+   if(old.planned_date!==date)await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'rescheduled',old.planned_date||'',date,String(item.reason||'Approved schedule plan')).run();
+   vals.push(old.id,u.id);await c.env.DB.prepare('UPDATE tasks SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();updated++;
+  }else if(item.action==='create_task'){
+   const title=String(item.title||'').trim();if(title.length<3){skipped++;continue;}
+   const dup=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND lower(title)=lower(?) AND planned_date=? LIMIT 1').bind(u.id,title,date).first();if(dup){skipped++;continue;}
+   const wid=item.workspaceId&&await ownsWorkspace(c,u.id,String(item.workspaceId))?String(item.workspaceId):null;
+   const id=crypto.randomUUID();
+   await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,start_time,end_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,wid,title,String(item.reason||'Preparation task suggested by schedule planner'),'not_started',priorities.includes(item.priority)?item.priority:'medium',date,item.startTime||null,item.endTime||null,item.durationMinutes||null).run();
+   await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from approved schedule plan').run();created++;
+   if(item.relatedTaskId){
+    const main=await c.env.DB.prepare('SELECT id FROM tasks WHERE id=? AND user_id=?').bind(String(item.relatedTaskId),u.id).first();
+    if(main){await c.env.DB.prepare('INSERT OR IGNORE INTO task_dependencies(id,user_id,task_id,depends_on_task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,String(item.relatedTaskId),id).run();linked++;}
+   }
+  }else skipped++;
+ }
+ return c.json({ok:true,updated,created,linked,skipped});
+});
+
 app.get('/api/activity',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);const [history,routineLogs,records,projects]=await Promise.all([c.env.DB.prepare("SELECT h.id,h.action,h.old_value,h.new_value,h.reason,h.created_at,t.title FROM task_history h JOIN tasks t ON t.id=h.task_id WHERE h.user_id=?"+(wid?" AND t.workspace_id=?":"")+" ORDER BY h.created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT l.id,l.status,l.log_date,l.note,l.completed_at,r.title FROM routine_logs l JOIN routines r ON r.id=l.routine_id WHERE l.user_id=?"+(wid?" AND r.workspace_id=?":"")+" ORDER BY l.log_date DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT id,title,record_type,created_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT id,title,status,target_date,created_at FROM projects WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all()]);const activities:any[]=[...history.results.map((x:any)=>({id:x.id,kind:'task',title:x.title,description:x.action==='rescheduled'?'Task moved from '+(x.old_value||'unscheduled')+' to '+(x.new_value||'unscheduled')+(x.reason?' · '+x.reason:''):x.action==='status_changed'?'Status changed from '+(x.old_value||'unknown')+' to '+(x.new_value||'unknown'):'Task created',created_at:x.created_at})),...routineLogs.results.map((x:any)=>({id:x.id,kind:'routine',title:x.title,description:'Routine marked '+x.status+(x.note?' · '+x.note:''),created_at:x.completed_at||x.log_date+'T12:00:00'})),...records.results.map((x:any)=>({id:x.id,kind:'record',title:x.title,description:'Workspace '+x.record_type+' added',created_at:x.created_at})),...projects.results.map((x:any)=>({id:x.id,kind:'project',title:x.title,description:'Project '+x.status+(x.target_date?' · Target '+x.target_date:''),created_at:x.created_at}))].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,150);return c.json({activities});});
 /* Personal and workspace context */
 app.get('/api/context',async(c)=>{
