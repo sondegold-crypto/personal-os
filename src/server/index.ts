@@ -401,6 +401,25 @@ app.post('/api/context/suggestions',async(c)=>{
   const checkinLine=lines.find((x:string)=>/at least three times (?:a|per) week|three times weekly/i.test(x));
   if(checkinLine)addStructured('Check in with TEDxFUTA representatives',checkinLine,[0,2,5],null,null);
  }
+ const weekdayNames:any={monday:1,tuesday:2,wednesday:3,thursday:4,friday:5,saturday:6,sunday:0};
+ const toIso=(d:Date)=>{const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return y+'-'+m+'-'+day;};
+ for(const line of lines){
+  const dueMatch=line.toLowerCase().match(/\b(?:due|deadline|submit by|deliver by|send by)\s+(?:on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
+  if(!dueMatch||!/\b(report|assignment|proposal|document|application|content|design|presentation|project|delivery|order|form|work|submission|post|video|calendar)\b/i.test(line))continue;
+  const subject=line.replace(/\b(?:is\s+)?(?:due|deadline|submit by|deliver by|send by)\s+(?:on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b.*$/i,'').replace(/^(?:i have|i need to|i must|the|a|an)\s+/i,'').trim();
+  const deliverable=subject.length>3?subject.slice(0,90):'the deliverable';
+  const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Lagos'}));now.setHours(0,0,0,0);
+  const delta=(weekdayNames[dueMatch[1]]-now.getDay()+7)%7||7;
+  const due=new Date(now);due.setDate(due.getDate()+delta);
+  const review=new Date(due);review.setDate(review.getDate()-1);
+  const prepare=new Date(due);prepare.setDate(prepare.getDate()-2);
+  const chain=[
+   {title:'Prepare '+deliverable,plannedDate:toIso(prepare),description:'Preparation step, based on this stated deadline: '+line,priority:'high'},
+   {title:'Review '+deliverable,plannedDate:toIso(review),description:'Final review one day before the stated deadline: '+line,priority:'high'},
+   {title:'Submit '+deliverable,plannedDate:toIso(due),hardDeadline:toIso(due),description:'Deadline day action, based on this stated deadline: '+line,priority:'urgent'}
+  ];
+  for(const step of chain){const key='task:'+step.title.toLowerCase();if(seen.has(key))continue;seen.add(key);suggestions.push({id:crypto.randomUUID(),...step,kind:'task',selected:true,frequency:'daily',intervalValue:1,weekdays:[],scheduledTime:null,durationMinutes:null});}
+ }
  const structuredRoutineDescriptions=new Set(suggestions.filter((x:any)=>x.kind==='routine'&&x.description).map((x:any)=>String(x.description)));
  for(let i=suggestions.length-1;i>=0;i--){if(suggestions[i].kind==='task'&&structuredRoutineDescriptions.has(String(suggestions[i].description||'')))suggestions.splice(i,1);}
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
