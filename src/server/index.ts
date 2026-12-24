@@ -11,7 +11,8 @@ type D1Statement = {
 };
 type D1Binding = { prepare(query: string): D1Statement };
 type AssetBinding = { fetch(request: Request): Promise<Response> };
-type Env = { DB: D1Binding; BETTER_AUTH_SECRET: string; ASSETS: AssetBinding };
+type AIBinding = { run(model: string, input: Record<string, unknown>): Promise<any> };
+type Env = { DB: D1Binding; BETTER_AUTH_SECRET: string; ASSETS: AssetBinding; AI?: AIBinding };
 const app = new Hono<{ Bindings: Env }>();
 const statuses = ['not_started','in_progress','halfway','waiting','completed','cancelled'];
 const priorities = ['low','medium','high','urgent'];
