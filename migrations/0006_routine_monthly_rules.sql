@@ -1,1 +1,2 @@
-ALTER TABLE routines ADD COLUMN monthly_rule TEXT NOT NULL DEFAULT 'date';
+-- Monthly weekday rules are stored in the existing routines.weekdays JSON field.
+-- No schema change is required.
