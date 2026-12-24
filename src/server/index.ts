@@ -267,10 +267,10 @@ app.post('/api/daylogs',async(c)=>{
  const b=await c.req.json<any>(),entry=String(b.body||'').trim();
  if(!entry)return c.json({error:'Write or dictate what happened today.'},400);
  const [taskRows,routineRows,workspaceRows,contextRows]=await Promise.all([
-  c.env.DB.prepare("SELECT id,title,details,status,planned_date,hard_deadline,workspace_id FROM tasks WHERE user_id=? ORDER BY CASE WHEN status IN ('completed','cancelled') THEN 1 ELSE 0 END,planned_date LIMIT 240").bind(u.id).all<any>(),
-  c.env.DB.prepare("SELECT id,title,frequency,weekdays,scheduled_time,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 80").bind(u.id).all<any>(),
-  c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all<any>(),
-  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 40").bind(u.id).all<any>()
+  c.env.DB.prepare("SELECT id,title,details,status,planned_date,hard_deadline,workspace_id FROM tasks WHERE user_id=? ORDER BY CASE WHEN status IN ('completed','cancelled') THEN 1 ELSE 0 END,planned_date LIMIT 240").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,title,frequency,weekdays,scheduled_time,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 80").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
+  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 40").bind(u.id).all()
  ]);
  let suggestions:any[]=[],analysisMode='rules',analysisSummary='Basic review created. AI analysis was not available.';
  if(c.env.AI){
@@ -315,7 +315,7 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
  if(!log)return c.json({error:'DayLog entry not found.'},404);
  const b=await c.req.json<any>(),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved):[];
  if(!items.length)return c.json({error:'Select at least one suggestion to implement.'},400);
- const tasks=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=?').bind(u.id).all<any>(),validIds=new Set((tasks.results||[]).map((x:any)=>x.id));
+ const tasks=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=?').bind(u.id).all(),validIds=new Set((tasks.results||[]).map((x:any)=>x.id));
  let updated=0,created=0,notes=0,skipped=0;
  for(const item of items){
   if(item.action==='update_task'){
@@ -349,9 +349,9 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
 app.post('/api/planning/proposals',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const [taskRows,routineRows,workspaceRows]=await Promise.all([
-  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 220").bind(u.id).all<any>(),
-  c.env.DB.prepare("SELECT title,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 100").bind(u.id).all<any>(),
-  c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all<any>()
+  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 220").bind(u.id).all(),
+  c.env.DB.prepare("SELECT title,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 100").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all()
  ]);
  const now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),part=(k:string)=>parts.find(x=>x.type===k)?.value||'';
  const today=part('year')+'-'+part('month')+'-'+part('day');
@@ -704,7 +704,7 @@ app.post('/api/life-setup/implement',async(c)=>{
   }catch(e:any){errors.push('Workspace "'+name+'": '+String(e?.message||e));}
  }
  const pools:Record<string,Set<string>>={task:new Set<string>(),routine:new Set<string>(),project:new Set<string>()};
- for(const kind of ['task','routine','project']){const q=await c.env.DB.prepare("SELECT title FROM "+(kind==='task'?'tasks':kind==='routine'?'routines':'projects')+" WHERE user_id=?").bind(u.id).all<any>();for(const row of q.results||[])pools[kind].add(normalise(String(row.title||'')));}
+ for(const kind of ['task','routine','project'] as const){const q=await c.env.DB.prepare("SELECT title FROM "+(kind==='task'?'tasks':kind==='routine'?'routines':'projects')+" WHERE user_id=?").bind(u.id).all();for(const row of q.results||[])pools[kind].add(normalise(String(row.title||'')));}
  for(const item of items){
   const title=String(item.title||'').trim();if(!title){errors.push('Skipped an item with an empty title.');continue;}
   const kind=['task','routine','project'].includes(item.kind)?item.kind:'task';
