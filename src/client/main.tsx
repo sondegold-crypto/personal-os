@@ -273,7 +273,7 @@ function LifeSetup({workspaces,onRefresh,onContextRefresh}:{workspaces:Workspace
   const next=(d.suggestions||[]).map((item:any)=>({...item,workspaceKey:workspaceForSuggestion(item),selected:item.selected!==false}));
   setProposals(areas);setActions(next);setStage('review');setNotice('Review the proposed workspaces and actions. Pattern-based suggestions can miss details, so edit or remove anything that does not reflect your intentions.');
  }catch(e:any){setNotice(e.message||'Could not analyse this information.')}finally{setBusy(false);}}
- function updateProposal(i:number,changes:any){setProposals(old=>old.map((x,j)=>i===j?{...x,...changes}:x));}
+ function updateProposal(i:number,changes:any){setProposals(old=>old.map((x,j)=>{if(j!==i)return x;if(changes.name&&changes.name!==x.name)setActions(items=>items.map(item=>item.workspaceKey===x.name?{...item,workspaceKey:changes.name}:item));return {...x,...changes};}));}
  function updateAction(i:number,changes:any){setActions(old=>old.map((x,j)=>i===j?{...x,...changes}:x));}
  async function implement(){
   const selectedAreas=proposals.filter(p=>p.selected),selectedActions=actions.filter(a=>a.selected);
