@@ -388,11 +388,19 @@ app.post('/api/planning/proposals',async(c)=>{
 });
 app.post('/api/planning/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
- const b=await c.req.json<any>(),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved).slice(0,18):[];
+ const b=await c.req.json<any>(),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved).slice(0,35):[];
  if(!items.length)return c.json({error:'Select at least one schedule suggestion.'},400);
- let updated=0,created=0,linked=0,skipped=0;
+ let updated=0,created=0,linked=0,skipped=0,routinesCreated=0;
  for(const item of items){
   const date=typeof item.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.plannedDate)?item.plannedDate:null;
+  if(item.action==='create_routine'){
+   const title=String(item.title||'').trim(),frequency=['daily','weekly','monthly'].includes(item.frequency)?item.frequency:'weekly',days=Array.isArray(item.weekdays)?item.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[];
+   if(!title||(frequency==='weekly'&&!days.length)){skipped++;continue;}
+   if(item.workspaceId&&!await ownsWorkspace(c,u.id,String(item.workspaceId))){skipped++;continue;}
+   const dup=await c.env.DB.prepare('SELECT id FROM routines WHERE user_id=? AND lower(title)=lower(?) AND active=1 LIMIT 1').bind(u.id,title).first();if(dup){skipped++;continue;}
+   const weekdays=frequency==='monthly'?JSON.stringify({monthlyRule:'last_saturday'}):JSON.stringify(frequency==='weekly'?days:[]);
+   await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,item.workspaceId||null,title,String(item.description||item.reason||'Created from weekly plan'),frequency,1,weekdays,new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),item.scheduledTime||null,item.durationMinutes||null,10).run();routinesCreated++;continue;
+  }
   if(!date){skipped++;continue;}
   if(item.action==='reschedule'){
    const old=await c.env.DB.prepare('SELECT * FROM tasks WHERE id=? AND user_id=?').bind(String(item.taskId||''),u.id).first<any>();
@@ -415,7 +423,7 @@ app.post('/api/planning/implement',async(c)=>{
    }
   }else skipped++;
  }
- return c.json({ok:true,updated,created,linked,skipped});
+ return c.json({ok:true,updated,created,linked,skipped,routinesCreated});
 });
 
 app.get('/api/activity',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);const [history,routineLogs,records,projects]=await Promise.all([c.env.DB.prepare("SELECT h.id,h.action,h.old_value,h.new_value,h.reason,h.created_at,t.title FROM task_history h JOIN tasks t ON t.id=h.task_id WHERE h.user_id=?"+(wid?" AND t.workspace_id=?":"")+" ORDER BY h.created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT l.id,l.status,l.log_date,l.note,l.completed_at,r.title FROM routine_logs l JOIN routines r ON r.id=l.routine_id WHERE l.user_id=?"+(wid?" AND r.workspace_id=?":"")+" ORDER BY l.log_date DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT id,title,record_type,created_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT id,title,status,target_date,created_at FROM projects WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all()]);const activities:any[]=[...history.results.map((x:any)=>({id:x.id,kind:'task',title:x.title,description:x.action==='rescheduled'?'Task moved from '+(x.old_value||'unscheduled')+' to '+(x.new_value||'unscheduled')+(x.reason?' · '+x.reason:''):x.action==='status_changed'?'Status changed from '+(x.old_value||'unknown')+' to '+(x.new_value||'unknown'):'Task created',created_at:x.created_at})),...routineLogs.results.map((x:any)=>({id:x.id,kind:'routine',title:x.title,description:'Routine marked '+x.status+(x.note?' · '+x.note:''),created_at:x.completed_at||x.log_date+'T12:00:00'})),...records.results.map((x:any)=>({id:x.id,kind:'record',title:x.title,description:'Workspace '+x.record_type+' added',created_at:x.created_at})),...projects.results.map((x:any)=>({id:x.id,kind:'project',title:x.title,description:'Project '+x.status+(x.target_date?' · Target '+x.target_date:''),created_at:x.created_at}))].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,150);return c.json({activities});});
