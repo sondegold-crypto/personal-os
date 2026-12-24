@@ -434,11 +434,11 @@ app.post('/api/context/suggestions',async(c)=>{
   try{
    const [allWorkspaces,existingContexts]=await Promise.all([
     c.env.DB.prepare("SELECT name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
-    c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 80").bind(u.id).all()
+    c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? AND title<>'Life setup master context' ORDER BY updated_at DESC LIMIT 30").bind(u.id).all()
    ]);
    const existingSnapshot={
     workspaces:(allWorkspaces.results||[]).map((x:any)=>({name:x.name,description:x.description})),
-    context:(existingContexts.results||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,1800),scope:x.workspace_id?'workspace':'personal'})),
+    context:(existingContexts.results||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,600),scope:x.workspace_id?'workspace':'personal'})),
     tasks:(existingTasks.results||[]).slice(0,160).map((x:any)=>({title:x.title,status:x.status,plannedDate:x.planned_date,hardDeadline:x.hard_deadline,workspaceId:x.workspace_id})),
     routines:(existingRoutines.results||[]).slice(0,100).map((x:any)=>({title:x.title,frequency:x.frequency,scheduledTime:x.scheduled_time,workspaceId:x.workspace_id})),
     projects:(existingProjects.results||[]).slice(0,80).map((x:any)=>({title:x.title,status:x.status,targetDate:x.target_date,workspaceId:x.workspace_id}))
