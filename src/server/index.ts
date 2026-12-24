@@ -703,8 +703,8 @@ app.post('/api/life-setup/implement',async(c)=>{
    else{await c.env.DB.prepare("INSERT INTO workspace_records(id,user_id,workspace_id,title,body,record_type) VALUES(?,?,?,?,?,?)").bind(crypto.randomUUID(),u.id,workspace.id,'Life setup context',body,'context').run();created.records++;}
   }catch(e:any){errors.push('Workspace "'+name+'": '+String(e?.message||e));}
  }
- const pools:any={task:new Set<string>(),routine:new Set<string>(),project:new Set<string>()};
- for(const kind of ['task','routine','project']){const q=await c.env.DB.prepare("SELECT title FROM "+(kind==='task'?'tasks':kind==='routine'?'routines':'projects')+" WHERE user_id=?").bind(u.id).all<any>();for(const row of q.results||[])pools[kind].add(normalise(row.title));}
+ const pools:Record<string,Set<string>>={task:new Set<string>(),routine:new Set<string>(),project:new Set<string>()};
+ for(const kind of ['task','routine','project']){const q=await c.env.DB.prepare("SELECT title FROM "+(kind==='task'?'tasks':kind==='routine'?'routines':'projects')+" WHERE user_id=?").bind(u.id).all<any>();for(const row of q.results||[])pools[kind].add(normalise(String(row.title||'')));}
  for(const item of items){
   const title=String(item.title||'').trim();if(!title){errors.push('Skipped an item with an empty title.');continue;}
   const kind=['task','routine','project'].includes(item.kind)?item.kind:'task';
@@ -751,7 +751,7 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
   {name:'Ilé Ìtùnù',description:'Elderly care home intern coordination and social media support.',color:'#A87965',keys:['ilé ìtùnù','ile itunu','elderly care','interns']},
   {name:'Personal Development',description:'Speaking, grammar, Chinese, business learning, curiosity topics and technical learning.',color:'#66805D',keys:['personal development','chinese','grammar','black holes','solar','construction','speaking']}
  ];
- const projects=[
+ const projects:any[][]=[
   ['Academics','Academic semester plan','Track all 10 courses, lecture coverage, past-question practice, topic mastery and the 5.00 semester GPA target.'],
   ['TEDxFUTA','TEDxFUTA 2027 publicity and marketing campaign','Coordinate the publicity team, representatives, content, social channels, email campaigns and event promotion for 13 February 2027.'],
   ['Rhema Media','Rhema Media Unit operations and content','Plan service content, coordinate the media team, run unit meetings and support member development.'],
@@ -760,7 +760,7 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
   ['Ilé Ìtùnù','Ilé Ìtùnù intern coordination and content support','Coordinate interns and support social media strategy and content calendars.'],
   ['Personal Development','Personal learning programme','Build consistent learning across speaking, grammar, Chinese, business, curiosity topics and construction and solar materials.']
  ];
- const tasks=[
+ const tasks:any[][]=[
   ['Academics','Review each lecture within 24 hours','After each lecture, organise notes, write a short recall summary and list unclear concepts.','high'],
   ['Academics','Practise past questions for CSC309','Work through questions on topics already covered and record mistakes.','high'],
   ['Academics','Practise past questions for CSC315','Practise calculations and data interpretation, then correct errors.','high'],
@@ -791,7 +791,7 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
   ['Personal Development','Study a business or business leader','Research one business, leader or business model and record key lessons.','medium'],
   ['Personal Development','Study construction and solar raw materials','Learn material uses, quality indicators and how to distinguish genuine materials.','medium']
  ];
- const routines=[
+ const routines:any[][]=[
   ['Business','Promote active businesses on WhatsApp','daily',[],null,null,'Share relevant business updates through WhatsApp statuses and groups.'],
   ['Business','Create or publish daily content','daily',[],null,null,'Maintain the daily content creation and publishing practice.'],
   ['Rhema Media','Prepare content ahead of Tuesday Connect','weekly',[6],null,null,'Prepare Tuesday service content at least two days ahead, on Sunday.'],
