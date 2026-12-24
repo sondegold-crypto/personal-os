@@ -266,19 +266,21 @@ app.post('/api/daylogs',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const b=await c.req.json<any>(),entry=String(b.body||'').trim();
  if(!entry)return c.json({error:'Write or dictate what happened today.'},400);
- const [taskRows,routineRows]=await Promise.all([
+ const [taskRows,routineRows,workspaceRows,contextRows]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,details,status,planned_date,hard_deadline,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY planned_date LIMIT 180").bind(u.id).all<any>(),
-  c.env.DB.prepare("SELECT id,title,frequency,weekdays,scheduled_time,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 80").bind(u.id).all<any>()
+  c.env.DB.prepare("SELECT id,title,frequency,weekdays,scheduled_time,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 80").bind(u.id).all<any>(),
+  c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all<any>(),
+  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 40").bind(u.id).all<any>()
  ]);
  let suggestions:any[]=[],analysisMode='rules',analysisSummary='Basic review created. AI analysis was not available.';
  if(c.env.AI){
   try{
-   const prompt=JSON.stringify({daylog:entry,existingTasks:taskRows.results||[],activeRoutines:routineRows.results||[]});
+   const prompt=JSON.stringify({daylog:entry,existingTasks:taskRows.results||[],activeRoutines:routineRows.results||[],workspaces:workspaceRows.results||[],savedContext:(contextRows.results||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,900),workspaceId:x.workspace_id}))});
    const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
     {role:'system',content:[
      'You analyse a personal daily log and propose precise changes to a task system.',
      'Read the whole entry and match statements to existing tasks by meaning, not just identical wording.',
-     'Return only JSON with shape {"summary":"...","suggestions":[{"action":"update_task|create_task|context_note","text":"editable concise description","title":"task title when creating","matchedTaskId":"existing task id only when clearly matched","status":"completed|in_progress|halfway|waiting|not_started","plannedDate":"YYYY-MM-DD or null","hardDeadline":"YYYY-MM-DD or null","workspaceId":"existing workspace id or null","reason":"why this change is proposed","sourceEvidence":"short exact phrase from the log","confidence":"high|medium|low"}]}.',
+     'Return only JSON with shape {"summary":"...","suggestions":[{"action":"update_task|create_task|context_note","text":"editable concise description","title":"task title when creating","matchedTaskId":"existing task id only when clearly matched","status":"completed|in_progress|halfway|waiting|not_started","plannedDate":"YYYY-MM-DD or null","hardDeadline":"YYYY-MM-DD or null","workspaceId":"one of the supplied workspace ids or null","reason":"why this change is proposed","sourceEvidence":"short exact phrase from the log","confidence":"high|medium|low"}]}.',
      'Use update_task for progress, completion, blockers or schedule changes to an existing task. Use create_task only for a genuinely new actionable commitment. Use context_note for durable information that does not belong in a task.',
      'Never mark a task completed unless the user clearly says it is done. Words like started, tried, working on or partly finished mean in_progress or halfway. If rain, illness, missing materials or another obstacle prevents work, use waiting and propose a new date only if the user gives one. Never invent dates, deadlines, times or status.',
      'If the match is uncertain, do not attach a task ID. Ask a question in the summary or omit the suggestion. Do not create a duplicate for an existing task.',
@@ -288,13 +290,13 @@ app.post('/api/daylogs',async(c)=>{
    ],temperature:0.1,max_tokens:3500,response_format:{type:'json_object'}});
    const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
    const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('No structured response');
-   const parsed=JSON.parse(match[0]),validIds=new Set((taskRows.results||[]).map((x:any)=>x.id));
+   const parsed=JSON.parse(match[0]),validIds=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaceIds=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
    suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,15).map((x:any)=>{
     const action=['update_task','create_task','context_note'].includes(x.action)?x.action:'context_note';
     const matchedTaskId=validIds.has(x.matchedTaskId)?x.matchedTaskId:null;
     const statusMap:any={completed:'completed',in_progress:'in_progress',halfway:'halfway',waiting:'waiting',not_started:'not_started'};
     const date=(v:any)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:null;
-    const ws=(taskRows.results||[]).find((t:any)=>t.id===matchedTaskId)?.workspace_id||null;
+    const ws=matchedTaskId?(taskRows.results||[]).find((t:any)=>t.id===matchedTaskId)?.workspace_id||null:(validWorkspaceIds.has(x.workspaceId)?x.workspaceId:null);
     return {id:crypto.randomUUID(),action,text:String(x.text||x.title||'').slice(0,500),title:String(x.title||'').slice(0,180),matchedTaskId:action==='update_task'?matchedTaskId:null,status:statusMap[x.status]||null,plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),workspaceId:ws,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,300),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:true};
    }).filter((x:any)=>x.text.length>0&&(x.action!=='update_task'||!!x.matchedTaskId)&&(x.action!=='create_task'||x.title.length>=3));
    if(suggestions.length){analysisMode='ai';analysisSummary=String(parsed.summary||'Your log has been compared with existing tasks and routines.');}
