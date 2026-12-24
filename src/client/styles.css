@@ -222,3 +222,27 @@
 @media(max-width:650px){.notice{right:12px;bottom:12px;width:calc(100vw - 24px)}.routine-list{grid-template-columns:1fr}.routine-tabs{overflow-x:auto;flex-wrap:nowrap}.routine-tabs button{white-space:nowrap}}
 
 .routine-card-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+
+/* My Day dashboard and daily progress check-in */
+.myday-tabs{display:flex;gap:8px;overflow-x:auto;margin:0 0 16px;padding:3px 0}
+.myday-tabs button{display:flex;align-items:center;gap:9px;white-space:nowrap;border:1px solid var(--border,#e7e7e2);background:var(--surface,#fff);color:var(--muted,#6e756b);border-radius:10px;padding:11px 17px;font-size:12px;font-weight:600;cursor:pointer}
+.myday-tabs button.active{background:#4A6444;border-color:#4A6444;color:#fff}
+.myday-tabs button span{display:grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:20px;background:#ffffff2b;color:inherit;font-size:10px}
+.myday-overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.myday-stat{display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid var(--border,#e7e7e2);border-radius:13px;padding:16px}
+.myday-stat>span{font-size:9px;letter-spacing:.09em;font-weight:700;color:#7c8677}
+.myday-stat strong{font:700 27px Manrope;color:#354b32}
+.myday-stat small{font-size:11px;color:#858b80}
+.myday-panel{padding:20px}
+.myday-panel .panel-heading{margin-bottom:14px}
+.myday-routine-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:25px;padding-top:19px;border-top:1px solid var(--border,#e7e7e2)}
+.myday-routine-heading h2{margin:4px 0 0}
+.myday-empty-note{font-size:12px;color:#778071;padding:12px 0}
+.myday-report{margin-top:14px;display:flex;flex-direction:column;gap:13px;padding:20px;background:linear-gradient(135deg,#f7f8f3,#fff)}
+.myday-report h2{margin:4px 0 5px}
+.myday-report>div:first-child p{max-width:700px;margin:0;line-height:1.6}
+.myday-report textarea{width:100%;min-height:130px;border:1px solid #e1e6dc;border-radius:10px;background:#fff;padding:13px;font:12px/1.7 'DM Sans',sans-serif;resize:vertical}
+.myday-report-footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.myday-report-footer>span{max-width:520px;line-height:1.5}
+@media(max-width:650px){.myday-overview-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.myday-stat{padding:11px 9px}.myday-stat strong{font-size:22px}.myday-stat>span{font-size:8px}.myday-report-footer{align-items:stretch;flex-direction:column}.myday-report-footer button{width:100%;justify-content:center}.myday-routine-heading{align-items:flex-start;flex-direction:column}.myday-panel{padding:14px}}
