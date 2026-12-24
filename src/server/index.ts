@@ -464,7 +464,7 @@ app.post('/api/context/suggestions',async(c)=>{
     const date=(v:any)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:null;
     const weekdays=Array.isArray(x.weekdays)?[...new Set(x.weekdays.map(Number).filter((d:number)=>Number.isInteger(d)&&d>=0&&d<=6))]:[];
     return {id:crypto.randomUUID(),title:String(x.title||'').trim().slice(0,180),kind,selected:true,description:String(x.sourceEvidence||x.description||'').slice(0,1200),reason:String(x.reason||'').slice(0,500),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',workspaceKey:allowedWorkspaces.has(x.workspaceKey)?x.workspaceKey:'',priority:['low','medium','high','urgent'].includes(x.priority)?x.priority:'medium',plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),frequency:['daily','weekly','monthly','custom'].includes(x.frequency)?x.frequency:null,intervalValue:Math.max(1,Number(x.intervalValue)||1),weekdays,scheduledTime:typeof x.scheduledTime==='string'&&/^\d{2}:\d{2}$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number(x.durationMinutes)>0?Math.min(1440,Number(x.durationMinutes)):null};
-   }).filter((x:any)=>x.title.length>=3):[];
+   }).filter((x:any)=>x.title.length>=3&&(x.kind!=='routine'||(!!x.frequency&&(x.frequency!=='weekly'||x.weekdays.length>0)))):[];
    if(aiItems.length){
     const deterministicRules=suggestions.filter((x:any)=>x.engineRule);
     suggestions.splice(0,suggestions.length,...deterministicRules);
