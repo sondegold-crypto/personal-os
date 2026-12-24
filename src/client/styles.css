@@ -178,3 +178,21 @@
 .academic-session-row>.review-tag{flex-shrink:0}
 @media(max-width:760px){.academic-course-grid{grid-template-columns:1fr}}
 @media(max-width:480px){.academic-topic-row{grid-template-columns:minmax(0,1fr) 112px 28px}.academic-session-row{gap:8px}.academic-session-row>.review-tag{display:none}.academic-add-topic{grid-template-columns:1fr}.academic-planner>.page-heading{align-items:flex-start;flex-direction:column}}
+
+
+.life-setup{display:flex;flex-direction:column;gap:18px;max-width:1100px}
+.life-setup-intro{display:flex;align-items:flex-start;gap:14px;background:var(--surface-muted,#f7f8f4)}
+.life-setup-intro h2{margin:0 0 6px;font-size:17px}
+.life-setup-intro p{margin:0;line-height:1.65}
+.life-setup-icon{width:42px;height:42px;flex:none;border-radius:12px;background:#e8eee4;color:#4a6444;display:grid;place-items:center}
+.life-setup-source{width:100%;min-height:360px;line-height:1.65;font-size:13px;white-space:pre-wrap}
+.life-area-row,.life-action-row{display:grid;grid-template-columns:100px minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 0;border-top:1px solid var(--border,#e8e5dc)}
+.life-area-fields,.life-action-fields{display:flex;flex-direction:column;gap:9px;min-width:0}
+.life-area-fields input,.life-action-fields>input,.life-area-fields textarea,.life-action-fields textarea{width:100%;min-width:0}
+.life-action-row{grid-template-columns:95px minmax(0,1fr) 32px}
+.life-action-fields .form-two{margin-top:2px}
+.life-setup-footer{display:flex;justify-content:space-between;gap:12px;position:sticky;bottom:12px;padding:12px;background:var(--surface,#fff);border:1px solid var(--border,#e8e5dc);border-radius:14px;box-shadow:0 8px 30px #0000000d}
+.life-setup-complete{text-align:center;padding:36px 24px}
+.life-setup-complete>svg{color:#4a6444;margin:0 auto 10px}
+.life-setup-complete .form-two{max-width:520px;margin:18px auto 0}
+@media(max-width:650px){.life-area-row,.life-action-row{grid-template-columns:1fr;gap:9px}.life-action-row{grid-template-columns:minmax(0,1fr) 30px}.life-action-row>.suggestion-keep{grid-column:1/-1}.life-area-row>.review-tag{justify-self:start}.life-setup-footer{flex-direction:column}.life-setup-source{min-height:300px}.life-setup-intro{padding:14px}}
