@@ -490,6 +490,7 @@ app.post('/api/life-setup/implement',async(c)=>{
   const wid=key?workspaceIds[key]||null:null;
   if(key&&!wid){const existing=await c.env.DB.prepare("SELECT id FROM workspaces WHERE user_id=? AND lower(name)=lower(?) LIMIT 1").bind(u.id,String(item.workspaceKey)).first<any>();if(existing)workspaceIds[key]=String(existing.id);}
   const resolvedWid=key?workspaceIds[key]||null:null;
+  if(key&&!resolvedWid){errors.push(kind+' "'+title+'": workspace "'+String(item.workspaceKey)+'" was not created or could not be found, so this item was not placed in Personal by mistake.');continue;}
   const normalizedTitle=normalise(title);
   if(pools[kind].has(normalizedTitle)){skipped[kind]++;continue;}
   try{
