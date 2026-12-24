@@ -401,6 +401,8 @@ app.post('/api/context/suggestions',async(c)=>{
   const checkinLine=lines.find((x:string)=>/at least three times (?:a|per) week|three times weekly/i.test(x));
   if(checkinLine)addStructured('Check in with TEDxFUTA representatives',checkinLine,[0,2,5],null,null);
  }
+ const structuredRoutineDescriptions=new Set(suggestions.filter((x:any)=>x.kind==='routine'&&x.description).map((x:any)=>String(x.description)));
+ for(let i=suggestions.length-1;i>=0;i--){if(suggestions[i].kind==='task'&&structuredRoutineDescriptions.has(String(suggestions[i].description||'')))suggestions.splice(i,1);}
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,status,planned_date FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":" AND workspace_id IS NULL")).bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
