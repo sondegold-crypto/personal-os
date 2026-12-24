@@ -230,7 +230,7 @@ function GoalsManager({workspaces,onRefresh}:{workspaces:Workspace[];onRefresh:(
 
 
 
-const LIFE_SETUP_STARTER=\`ACADEMICS
+const LIFE_SETUP_STARTER=`ACADEMICS
 I am a 300-level FUTA computing student with a current CGPA of 3.95 and a target of 5.00. CSC309 Theory of Computation is my 3-unit course. My courses are CSC309, CSC305 System Programming, CSC307 Discrete Structures, CSC315 Data Analysis, SEN305 Software Requirements, SEN307 Software Design, IFT301 Algorithms and Data Structures, IFT303 Operating Systems, IFT305 Computer Organizations and Embedded Systems, and ENT301 Introduction to Entrepreneurship. My most difficult courses are CSC309, CSC315, CSC307 and IFT303. I prefer studying early morning, evening or night and avoid afternoon study. I need to review lectures within 24 hours, practise past questions, track topics and prepare ahead of tests.
 My class timetable: Monday IFT301 2-4pm and CSC315 4-6pm. Tuesday SEN307 8-10am and IFT303 10am-12pm. Wednesday CSC309 8-10am, IFT305 12-2pm and ENT301 2-4pm. Thursday CSC305 9-11am, CSC307 11am-1pm and SEN305 2-4pm.
 
@@ -250,7 +250,7 @@ ILE ITUNU ELDERLY CARE HOME
 I help at Ilé Ìtùnù elderly care home. I am responsible for coordinating interns and sometimes support social media content strategy and content calendars.
 
 PERSONAL DEVELOPMENT
-My learning goals include improving speaking organisation and reducing rambling, grammar, learning 10 Chinese words, studying business and business leaders such as LVMH, Tom Ford and Henry Singleton, exploring curiosity topics such as black holes and light years, and learning about construction, building and solar raw materials, including how to identify genuine materials and understand their uses.\`;
+My learning goals include improving speaking organisation and reducing rambling, grammar, learning 10 Chinese words, studying business and business leaders such as LVMH, Tom Ford and Henry Singleton, exploring curiosity topics such as black holes and light years, and learning about construction, building and solar raw materials, including how to identify genuine materials and understand their uses.`;
 const LIFE_AREAS=[
  {name:'Academics',color:'#4A6444',icon:'graduation-cap',description:'FUTA courses, lecture materials, topic coverage, past questions, tests and GPA tracking.',keys:['academics','futa','course','lecture','study','cgpa','csc309']},
  {name:'TEDxFUTA',color:'#B56B45',icon:'mic',description:'TEDxFUTA 2027 publicity, marketing, team coordination, representatives, content and reporting.',keys:['tedx','publicity','marketing','representatives','linkedin','tiktok']},
