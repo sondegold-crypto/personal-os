@@ -345,41 +345,46 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
 
 
 
-// Schedule intelligence. Suggestions are reviewed before any task or date changes.
+// Schedule intelligence. Weekly summary is analysed with saved context before any changes are applied.
 app.post('/api/planning/proposals',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
- const [taskRows,routineRows,workspaceRows]=await Promise.all([
+ const body=await c.req.json<any>().catch(()=>({})),weeklySummary=String(body.weeklySummary||'').trim().slice(0,12000);
+ const [taskRows,routineRows,workspaceRows,contextRows]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 220").bind(u.id).all(),
   c.env.DB.prepare("SELECT title,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 100").bind(u.id).all(),
-  c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all()
+  c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
+  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 80").bind(u.id).all()
  ]);
- const now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),part=(k:string)=>parts.find(x=>x.type===k)?.value||'';
- const today=part('year')+'-'+part('month')+'-'+part('day');
+ const now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),part=(k:string)=>parts.find(x=>x.type===k)?.value||'',today=part('year')+'-'+part('month')+'-'+part('day');
  if(!c.env.AI)return c.json({error:'Schedule intelligence is unavailable right now. Your tasks have not changed.'},503);
- const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[]});
+ const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,userWeeklySummary:weeklySummary,savedLifeContext:contextRows.results||[],existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[]});
  try{
   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
    {role:'system',content:[
-    'You are a careful personal schedule planner. Return only JSON: {"summary":"...","suggestions":[{"action":"reschedule|create_task","title":"...","taskId":"existing task id for reschedule, otherwise null","plannedDate":"YYYY-MM-DD","startTime":"HH:MM or null","endTime":"HH:MM or null","durationMinutes":number or null,"priority":"low|medium|high|urgent","workspaceId":"valid supplied workspace id or null","relatedTaskId":"existing task id this preparation supports, or null","reason":"...","sourceEvidence":"...","confidence":"high|medium|low"}]}.',
-    'Plan the next seven days from the supplied today date, using Africa/Lagos. Respect existing scheduled tasks with start/end times and active routines as unavailable blocks. Do not move fixed commitments, routines, or tasks with hard deadlines unless the user explicitly asks. Do not place overlapping timed work. Leave realistic breaks and avoid filling every available hour.',
-    'Prioritise hard deadlines, overdue work, high and urgent priority, dependencies and the user context represented by task details. Keep existing task dates when feasible. Reschedule only when there is a clear conflict, overload, overdue item or better-supported date. Do not invent hard deadlines or times.',
-    'For tasks with hard deadlines, consider useful preparation steps 1-3 days before the deadline when there is enough information. Create preparation tasks only when the task details support a real preparation action. Do not create generic reminders or duplicate existing tasks. Each preparation task must have relatedTaskId set to the main task ID, and must be scheduled before the main task.',
-    'Do not move tasks earlier than today. Do not schedule more than 8 hours of flexible work in one day. Do not create more than 18 suggestions. If information is insufficient, return fewer suggestions and explain what is missing in summary. Use only supplied task and workspace IDs.'
+    'You are a careful personal schedule planner. Return only JSON with summary and suggestions.',
+    'Each suggestion action must be reschedule, create_task, or create_routine.',
+    'Task suggestions include title, plannedDate YYYY-MM-DD, startTime, endTime, durationMinutes, priority, workspaceId, relatedTaskId, reason, sourceEvidence and confidence.',
+    'Routine suggestions include title, description, frequency daily/weekly/monthly, weekdays as Monday=0 through Sunday=6 for weekly, scheduledTime, durationMinutes, workspaceId, reason and sourceEvidence.',
+    'Use the user weekly summary as the main instruction for what they want to do and achieve. Read saved life context to understand their responsibilities.',
+    'Convert one-off actions into dated tasks. Convert clearly repeated activities into recurring routine suggestions. Do not create routines for one-off tasks.',
+    'If a weekday or frequency is unclear, explain what is missing in summary instead of inventing it.',
+    'Plan the next seven days from today using Africa/Lagos. Respect existing scheduled tasks and routines as unavailable blocks. Do not move fixed commitments or tasks with hard deadlines unless the user explicitly asks. Leave realistic breaks.',
+    'Prioritise deadlines and urgent work. Avoid duplicates against existing tasks and routines. Do not invent deadlines, owners, times or recurrence days. Return up to 35 suggestions. Use only supplied task and workspace IDs.'
    ].join(' ')},
    {role:'user',content:prompt}
-  ],temperature:0.1,max_tokens:4200,response_format:{type:'json_object'}});
+  ],temperature:0.1,max_tokens:6000,response_format:{type:'json_object'}});
   const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
   const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('No structured response');
   const parsed=JSON.parse(match[0]),validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
-  const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,18).map((x:any)=>{
-   const action=x.action==='reschedule'?'reschedule':'create_task';
+  const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,35).map((x:any)=>{
+   const action=['reschedule','create_routine'].includes(x.action)?x.action:'create_task';
    const date=typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)&&x.plannedDate>=today?x.plannedDate:null;
    const taskId=validTasks.has(x.taskId)?x.taskId:null,relatedTaskId=validTasks.has(x.relatedTaskId)?x.relatedTaskId:null;
    const workspaceId=validWorkspaces.has(x.workspaceId)?x.workspaceId:(taskId?(taskRows.results||[]).find((t:any)=>t.id===taskId)?.workspace_id||null:relatedTaskId?(taskRows.results||[]).find((t:any)=>t.id===relatedTaskId)?.workspace_id||null:null);
-   return {id:crypto.randomUUID(),action,title:String(x.title||'').trim().slice(0,180),taskId:action==='reschedule'?taskId:null,plannedDate:date,startTime:typeof x.startTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime)?x.startTime:null,endTime:typeof x.endTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime)?x.endTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId,relatedTaskId,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,240),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:true};
-  }).filter((x:any)=>x.title&&x.plannedDate&&(x.action!=='reschedule'||!!x.taskId)&&(x.action!=='create_task'||x.title.length>=3));
-  return c.json({analysisMode:'ai',summary:String(parsed.summary||'Review these schedule suggestions before applying them.'),suggestions});
- }catch(e){return c.json({error:'I could not create a reliable schedule proposal. Your existing tasks remain unchanged. Try again shortly.'},503);}
+   return {id:crypto.randomUUID(),action,title:String(x.title||'').trim().slice(0,180),description:String(x.description||'').slice(0,500),taskId:action==='reschedule'?taskId:null,plannedDate:date,startTime:typeof x.startTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime)?x.startTime:null,endTime:typeof x.endTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime)?x.endTime:null,scheduledTime:typeof x.scheduledTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,frequency:['daily','weekly','monthly'].includes(x.frequency)?x.frequency:'weekly',weekdays:Array.isArray(x.weekdays)?x.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[],priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId,relatedTaskId,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,240),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:true};
+  }).filter((x:any)=>x.title&&(x.action==='create_routine'?x.frequency!=='weekly'||x.weekdays.length>0:!!x.plannedDate)&&(x.action!=='reschedule'||!!x.taskId)&&(x.action!=='create_task'||x.title.length>=3));
+  return c.json({analysisMode:'ai',summary:String(parsed.summary||'Review these weekly plan suggestions.'),suggestions});
+ }catch(e){return c.json({error:'I could not create a reliable weekly plan. Your existing tasks and routines remain unchanged. Try again shortly.'},503);}
 });
 app.post('/api/planning/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
