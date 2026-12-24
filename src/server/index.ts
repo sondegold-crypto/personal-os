@@ -803,7 +803,7 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
   ['TEDxFUTA','Attend TEDxFUTA representatives meeting','weekly',[5],'21:00',120,'Saturday team meeting, around 9pm.'],
   ['Personal Development','Learn Chinese vocabulary','daily',[],null,15,'Learn and review ten Chinese words.']
  ];
- const workspaceIds={},created={workspaces:0,projects:0,tasks:0,routines:0,records:0},skipped={projects:0,tasks:0,routines:0};
+ const workspaceIds:Record<string,string>={},projectIds:Record<string,string>={},created={workspaces:0,projects:0,tasks:0,routines:0,records:0},skipped={projects:0,tasks:0,routines:0};
  for(const area of areas){
   if(!area.keys.some(k=>lower.includes(k)))continue;
   let w=await c.env.DB.prepare('SELECT id FROM workspaces WHERE user_id=? AND lower(name)=lower(?) LIMIT 1').bind(u.id,area.name).first<any>();
@@ -816,14 +816,14 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
  for(const [area,title,description] of projects){
   const wid=workspaceIds[area];if(!wid)continue;
   const old=await c.env.DB.prepare('SELECT id FROM projects WHERE user_id=? AND workspace_id=? AND lower(title)=lower(?) LIMIT 1').bind(u.id,wid,title).first();
-  if(old){skipped.projects++;continue;}
-  await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,wid,title,description,'active').run();created.projects++;
+  if(old){projectIds[area]=String(old.id);skipped.projects++;continue;}
+  const projectId=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(projectId,u.id,wid,title,description,'active').run();projectIds[area]=projectId;created.projects++;
  }
  for(const [area,title,details,priority] of tasks){
   const wid=workspaceIds[area];if(!wid)continue;
   const old=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND workspace_id=? AND lower(title)=lower(?) LIMIT 1').bind(u.id,wid,title).first();
   if(old){skipped.tasks++;continue;}
-  const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority) VALUES(?,?,?,?,?,?,?)').bind(id,u.id,wid,title,details,'not_started',priority).run();
+  const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,project_id,title,details,status,priority) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,wid,projectIds[area]||null,title,details,'not_started',priority).run();
   await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from the saved Life Setup context').run();created.tasks++;
  }
  for(const [area,title,description,frequency,weekdays,time,duration] of routines){
