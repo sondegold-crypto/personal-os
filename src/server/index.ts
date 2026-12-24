@@ -398,7 +398,7 @@ app.post('/api/planning/implement',async(c)=>{
    if(!title||(frequency==='weekly'&&!days.length)){skipped++;continue;}
    if(item.workspaceId&&!await ownsWorkspace(c,u.id,String(item.workspaceId))){skipped++;continue;}
    const dup=await c.env.DB.prepare('SELECT id FROM routines WHERE user_id=? AND lower(title)=lower(?) AND active=1 LIMIT 1').bind(u.id,title).first();if(dup){skipped++;continue;}
-   const weekdays=frequency==='monthly'?JSON.stringify({monthlyRule:'last_saturday'}):JSON.stringify(frequency==='weekly'?days:[]);
+   const weekdays=frequency==='monthly'?JSON.stringify({monthlyRule:'last:5'}):JSON.stringify(frequency==='weekly'?days:[]);
    await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,item.workspaceId||null,title,String(item.description||item.reason||'Created from weekly plan'),frequency,1,weekdays,new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),item.scheduledTime||null,item.durationMinutes||null,10).run();routinesCreated++;continue;
   }
   if(!date){skipped++;continue;}
