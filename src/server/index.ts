@@ -453,7 +453,7 @@ app.post('/api/context/suggestions',async(c)=>{
     'Limit suggestions to the most useful 40 items. Prefer high-confidence actions. Never turn every sentence into a task.'
    ].join(' ');
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
-   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:systemPrompt},{role:'user',content:prompt}],temperature:0.1,max_tokens:6500});
+   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:systemPrompt},{role:'user',content:prompt}],temperature:0.1,max_tokens:6500,response_format:{type:'json_object'}});
    const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
    const jsonMatch=raw.match(/\{[\s\S]*\}/);
    if(!jsonMatch)throw new Error('The model did not return structured JSON.');
