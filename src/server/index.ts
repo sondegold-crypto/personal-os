@@ -707,7 +707,7 @@ app.post('/api/life-setup/implement',async(c)=>{
  for(const kind of ['task','routine','project'] as const){const q=await c.env.DB.prepare("SELECT title FROM "+(kind==='task'?'tasks':kind==='routine'?'routines':'projects')+" WHERE user_id=?").bind(u.id).all();for(const row of q.results||[])pools[kind].add(normalise(String(row.title||'')));}
  for(const item of items){
   const title=String(item.title||'').trim();if(!title){errors.push('Skipped an item with an empty title.');continue;}
-  const kind=['task','routine','project'].includes(item.kind)?item.kind:'task';
+  const kind: 'task' | 'routine' | 'project' = item.kind==='routine' || item.kind==='project' ? item.kind : 'task';
   const key=normalise(item.workspaceKey||'');
   const wid=key?workspaceIds[key]||null:null;
   if(key&&!wid){const existing=await c.env.DB.prepare("SELECT id FROM workspaces WHERE user_id=? AND lower(name)=lower(?) LIMIT 1").bind(u.id,String(item.workspaceKey)).first<any>();if(existing)workspaceIds[key]=String(existing.id);}
