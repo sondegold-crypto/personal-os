@@ -383,6 +383,24 @@ app.post('/api/context/suggestions',async(c)=>{
   suggestions.push({id:crypto.randomUUID(),title:title.slice(0,180),kind,selected:true,description:line,frequency,intervalValue,weekdays,scheduledTime,durationMinutes,plannedDate,priority});
   if(suggestions.length>=30)break;
  }
+ const addStructured=(title:string,description:string,weekdays:number[],scheduledTime:string|null,durationMinutes:number|null)=>{
+  const key='routine:'+title.toLowerCase();if(seen.has(key))return;seen.add(key);
+  suggestions.push({id:crypto.randomUUID(),title,kind:'routine',selected:true,description,frequency:'weekly',intervalValue:1,weekdays,scheduledTime,durationMinutes,plannedDate:null,priority:'medium'});
+ };
+ if(/rhema/i.test(source)){
+  const prepLine=lines.find((x:string)=>/media content.*at least two days before each service/i.test(x));
+  if(prepLine)addStructured('Prepare media content for Rhema services',prepLine,[1,4,6],null,null);
+  const midweekLine=lines.find((x:string)=>/midweek content.*4\s*pm.*service day/i.test(x));
+  if(midweekLine)addStructured('Publish Rhema midweek service content',midweekLine,[1,3],'16:00',null);
+  const sundayLine=lines.find((x:string)=>/sunday content.*saturday/i.test(x));
+  if(sundayLine)addStructured('Finalise Rhema Sunday service content',sundayLine,[5],null,null);
+  const meetingLine=lines.find((x:string)=>/media unit meets on saturday from 4\s*[-–to]+\s*7\s*pm/i.test(x));
+  if(meetingLine)addStructured('Attend Rhema Media Unit meeting',meetingLine,[5],'16:00',180);
+ }
+ if(/tedx/i.test(source)){
+  const checkinLine=lines.find((x:string)=>/at least three times (?:a|per) week|three times weekly/i.test(x));
+  if(checkinLine)addStructured('Check in with TEDxFUTA representatives',checkinLine,[0,2,5],null,null);
+ }
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,status,planned_date FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":" AND workspace_id IS NULL")).bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
