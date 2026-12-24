@@ -386,7 +386,7 @@ app.post('/api/context/suggestions',async(c)=>{
  }
  const addStructured=(title:string,description:string,weekdays:number[],scheduledTime:string|null,durationMinutes:number|null)=>{
   const key='routine:'+title.toLowerCase();if(seen.has(key))return;seen.add(key);
-  suggestions.push({id:crypto.randomUUID(),title,kind:'routine',selected:true,description,frequency:'weekly',intervalValue:1,weekdays,scheduledTime,durationMinutes,plannedDate:null,priority:'medium'});
+  suggestions.push({id:crypto.randomUUID(),title,kind:'routine',selected:true,description,frequency:'weekly',intervalValue:1,weekdays,scheduledTime,durationMinutes,plannedDate:null,priority:'medium',engineRule:true});
  };
  if(/rhema/i.test(source)){
   const prepLine=lines.find((x:string)=>/media content.*at least two days before each service/i.test(x));
@@ -415,9 +415,9 @@ app.post('/api/context/suggestions',async(c)=>{
   const review=new Date(due);review.setDate(review.getDate()-1);
   const prepare=new Date(due);prepare.setDate(prepare.getDate()-2);
   const chain=[
-   {title:'Prepare '+deliverable,plannedDate:toIso(prepare),description:'Preparation step, based on this stated deadline: '+line,priority:'high'},
-   {title:'Review '+deliverable,plannedDate:toIso(review),description:'Final review one day before the stated deadline: '+line,priority:'high'},
-   {title:'Submit '+deliverable,plannedDate:toIso(due),hardDeadline:toIso(due),description:'Deadline day action, based on this stated deadline: '+line,priority:'urgent'}
+   {title:'Prepare '+deliverable,plannedDate:toIso(prepare),description:'Preparation step, based on this stated deadline: '+line,priority:'high',engineRule:true},
+   {title:'Review '+deliverable,plannedDate:toIso(review),description:'Final review one day before the stated deadline: '+line,priority:'high',engineRule:true},
+   {title:'Submit '+deliverable,plannedDate:toIso(due),hardDeadline:toIso(due),description:'Deadline day action, based on this stated deadline: '+line,priority:'urgent',engineRule:true}
   ];
   for(const step of chain){const key='task:'+step.title.toLowerCase();if(seen.has(key))continue;seen.add(key);suggestions.push({id:crypto.randomUUID(),...step,kind:'task',selected:true,frequency:'daily',intervalValue:1,weekdays:[],scheduledTime:null,durationMinutes:null});}
  }
@@ -428,6 +428,53 @@ app.post('/api/context/suggestions',async(c)=>{
   c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,status,target_date FROM projects WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all()
  ]);
+ let analysisMode='rules',analysisSummary='Suggestions were prepared using the built-in rules engine.';
+ let clarifyingQuestions:string[]=[];
+ if(c.env.AI){
+  try{
+   const existingSnapshot={
+    tasks:(existingTasks.results||[]).slice(0,80).map((x:any)=>({title:x.title,status:x.status,plannedDate:x.planned_date})),
+    routines:(existingRoutines.results||[]).slice(0,60).map((x:any)=>({title:x.title,frequency:x.frequency,scheduledTime:x.scheduled_time})),
+    projects:(existingProjects.results||[]).slice(0,40).map((x:any)=>({title:x.title,status:x.status}))
+   };
+   const systemPrompt=[
+    'You are the planning and context-intelligence engine inside a personal productivity system.',
+    'Read the supplied life context as a whole. Understand sections, roles, responsibilities, recurring commitments, one-off actions, active projects, deadlines, preparation requirements, schedules and constraints.',
+    'Do not simply copy sentences into task titles. Convert genuine responsibilities into short, clear, executable items.',
+    'Do not invent facts, dates, times, durations, recurrence, people, progress or commitments. Use null when the source does not provide a value.',
+    'A responsibility is not automatically a task. Create a routine only when the source clearly describes something repeated or a fixed recurring commitment.',
+    'For explicit deadlines, propose a sensible preparation and final-review chain only when the source supports it. Keep the final submission as a separate task and set hardDeadline only when the source states a real deadline.',
+    'Do not create tasks for completed work, aspirations without a concrete next action, preferences, or background facts.',
+    'Match every item to one of these workspace names when the source section supports it: Academics, TEDxFUTA, Rhema Media, Wonders Foundation, Business, Ilé Ìtùnù, Personal Development. Otherwise use an empty workspaceKey.',
+    'Compare the existing items and avoid duplicates. Do not create a second item for the same responsibility under a different wording.',
+    'Dates must use YYYY-MM-DD and Africa/Lagos local time. Weekdays use Monday=0 through Sunday=6.',
+    'Return only valid JSON, no markdown and no explanation outside JSON.',
+    'Return this shape: {"summary":"short summary","clarifyingQuestions":["..."],"suggestions":[{"title":"...","kind":"task|routine|project","description":"...","sourceEvidence":"short exact quote from source","reason":"why this belongs in the plan","confidence":"high|medium|low","workspaceKey":"...","priority":"low|medium|high|urgent","plannedDate":null,"hardDeadline":null,"frequency":null,"intervalValue":1,"weekdays":[],"scheduledTime":null,"durationMinutes":null}]}',
+    'Limit suggestions to the most useful 40 items. Prefer high-confidence actions. Never turn every sentence into a task.'
+   ].join(' ');
+   const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
+   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:systemPrompt},{role:'user',content:prompt}],temperature:0.1,max_tokens:6500});
+   const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
+   const jsonMatch=raw.match(/\{[\s\S]*\}/);
+   if(!jsonMatch)throw new Error('The model did not return structured JSON.');
+   const parsed=JSON.parse(jsonMatch[0]);
+   const allowedWorkspaces=new Set(['Academics','TEDxFUTA','Rhema Media','Wonders Foundation','Business','Ilé Ìtùnù','Personal Development']);
+   const aiItems=Array.isArray(parsed.suggestions)?parsed.suggestions.slice(0,40).map((x:any)=>{
+    const kind=['task','routine','project'].includes(x.kind)?x.kind:'task';
+    const date=(v:any)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:null;
+    const weekdays=Array.isArray(x.weekdays)?[...new Set(x.weekdays.map(Number).filter((d:number)=>Number.isInteger(d)&&d>=0&&d<=6))]:[];
+    return {id:crypto.randomUUID(),title:String(x.title||'').trim().slice(0,180),kind,selected:true,description:String(x.sourceEvidence||x.description||'').slice(0,1200),reason:String(x.reason||'').slice(0,500),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',workspaceKey:allowedWorkspaces.has(x.workspaceKey)?x.workspaceKey:'',priority:['low','medium','high','urgent'].includes(x.priority)?x.priority:'medium',plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),frequency:['daily','weekly','monthly','custom'].includes(x.frequency)?x.frequency:null,intervalValue:Math.max(1,Number(x.intervalValue)||1),weekdays,scheduledTime:typeof x.scheduledTime==='string'&&/^\d{2}:\d{2}$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number(x.durationMinutes)>0?Math.min(1440,Number(x.durationMinutes)):null};
+   }).filter((x:any)=>x.title.length>=3):[];
+   if(aiItems.length){
+    const deterministicRules=suggestions.filter((x:any)=>x.engineRule);
+    suggestions.splice(0,suggestions.length,...deterministicRules);
+    const used=new Set(suggestions.map((x:any)=>normaliseTitleForAI(x.title)));
+    for(const item of aiItems){const key=normaliseTitleForAI(item.title);if(!key||used.has(key))continue;if(item.kind==='routine'&&item.frequency==='weekly'&&!item.weekdays.length)continue;suggestions.push(item);used.add(key);}
+    analysisMode='ai';analysisSummary=String(parsed.summary||'AI reviewed your context and prepared editable suggestions.');clarifyingQuestions=Array.isArray(parsed.clarifyingQuestions)?parsed.clarifyingQuestions.filter((x:any)=>typeof x==='string').slice(0,8):[];
+   }
+  }catch(error){analysisMode='rules';analysisSummary='AI analysis was unavailable, so the built-in rules prepared a basic review instead.';}
+ }
+ function normaliseTitleForAI(value:string){return String(value||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();}
  const normalise=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  const words=(value:string)=>new Set(normalise(value).split(' ').filter((x:string)=>x.length>2));
  const findMatch=(title:string,items:any[])=>{
@@ -446,7 +493,7 @@ app.post('/api/context/suggestions',async(c)=>{
   const match=findMatch(item.title,pool.results||[]);
   if(match){item.match=match;item.selected=false;}
  }
- return c.json({suggestions,analysedEntries:stored.length,usedSavedContext:stored.length>0});
+ return c.json({suggestions,analysedEntries:stored.length,usedSavedContext:stored.length>0,analysisMode,analysisSummary,clarifyingQuestions});
 });
 app.post('/api/context/suggestions/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions:[];
