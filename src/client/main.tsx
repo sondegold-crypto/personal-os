@@ -274,17 +274,21 @@ function LifeSetup({workspaces,onRefresh,onContextRefresh}:{workspaces:Workspace
  }catch(e:any){setNotice(e.message||'Could not analyse this information.')}finally{setBusy(false);}}
  function updateProposal(i:number,changes:any){setProposals(old=>old.map((x,j)=>i===j?{...x,...changes}:x));}
  function updateAction(i:number,changes:any){setActions(old=>old.map((x,j)=>i===j?{...x,...changes}:x));}
- async function implement(){const selectedAreas=proposals.filter(p=>p.selected),selectedActions=actions.filter(a=>a.selected);if(!selectedAreas.length&&!selectedActions.length){setNotice('Select at least one workspace or action to implement.');return;}if(selectedActions.some(a=>a.kind==='routine'&&a.frequency==='weekly'&&!(a.weekdays||[]).length)){setNotice('Choose at least one weekday for each weekly routine before implementing it.');return;}setBusy(true);setNotice('');try{
-  const contextData=await json('/api/context');
-  if(!contextData.entries?.some((e:any)=>e.title==='Life setup master context')){await json('/api/context',post({title:'Life setup master context',body:source,entryType:'life_setup'}));}
-  const idByName:Record<string,string>={};for(const w of workspaces)idByName[w.name.toLowerCase()]=w.id;
-  for(const area of selectedAreas){let id=idByName[area.name.toLowerCase()];if(!id){const d=await json('/api/workspaces',post({name:area.name,description:area.description,color:area.color,icon:area.icon,timezone:'Africa/Lagos'}));id=d.workspace.id;idByName[area.name.toLowerCase()]=id;}
-   const recordData=await json('/api/workspaces/'+id+'/records');if(!recordData.records?.some((r:any)=>r.title==='Life setup context')){const lines=source.split(/\n+/).filter(line=>area.keys.some((k:string)=>line.toLowerCase().includes(k)));const body=area.description+'\n\n'+(lines.join('\n')||source.slice(0,3000));await json('/api/workspaces/'+id+'/records',post({title:'Life setup context',body,recordType:'context'}));}
-  }
-  const groups:Record<string,any[]>={};for(const item of selectedActions){const key=(item.workspaceKey||'').toLowerCase();const wid=key?idByName[key]||null:null;const group=wid||'__personal__';(groups[group]||(groups[group]=[])).push(item);}
-  for(const [wid,items] of Object.entries(groups)){await json('/api/context/suggestions/implement',post({workspaceId:wid==='__personal__'?null:wid,suggestions:items}));}
-  setSaved(true);setStage('done');setNotice('Your approved life context and selected items have been added.');await onRefresh();await onContextRefresh();
- }catch(e:any){setNotice(e.message||'Some items could not be implemented. Check your workspaces and try again.');}finally{setBusy(false);}}
+ async function implement(){
+  const selectedAreas=proposals.filter(p=>p.selected),selectedActions=actions.filter(a=>a.selected);
+  if(!selectedAreas.length&&!selectedActions.length){setNotice('Select at least one workspace or suggestion.');return;}
+  if(selectedActions.some(a=>a.kind==='routine'&&a.frequency==='weekly'&&!(a.weekdays||[]).length)){setNotice('Choose at least one weekday for each weekly routine before implementing it.');return;}
+  setBusy(true);setNotice('');
+  try{
+   const result=await json('/api/life-setup/implement',post({source,workspaces:selectedAreas,suggestions:selectedActions}));
+   const created=result.created||{},skipped=result.skipped||{};
+   const summary='Created '+(created.workspaces||0)+' workspaces, '+(created.records||0)+' context records, '+(created.tasks||0)+' tasks, '+(created.routines||0)+' routines and '+(created.projects||0)+' projects. '+(result.skippedTotal||0)+' existing items skipped.';
+   if(result.errors?.length){setNotice(summary+' Some items need attention: '+result.errors.join(' | '));setStage('review');}
+   else{setNotice(summary);setStage('done');}
+   setSaved(true);await onRefresh();await onContextRefresh();
+  }catch(e:any){setNotice('Nothing was confirmed as implemented. '+(e.message||'The save request failed. You can retry safely.'));}
+  finally{setBusy(false);}
+ }
  return <div className="life-setup">
   <div className="page-heading"><div><div className="eyebrow">PERSONAL OS FOUNDATION</div><h1>Life Setup</h1><p className="muted">Give Personal OS the full picture. It will organise your life areas and suggest the records, tasks, routines and projects worth tracking.</p></div></div>
   {notice&&<div className="notice">{notice}<button onClick={()=>setNotice('')}><X size={14}/></button></div>}
