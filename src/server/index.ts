@@ -803,6 +803,31 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
   ['TEDxFUTA','Attend TEDxFUTA representatives meeting','weekly',[5],'21:00',120,'Saturday team meeting, around 9pm.'],
   ['Personal Development','Learn Chinese vocabulary','daily',[],null,15,'Learn and review ten Chinese words.']
  ];
+ let contextAnalysisMode='template_fallback';
+ if(c.env.AI){
+  try{
+   const allowedAreas=areas.filter(a=>a.keys.some(k=>lower.includes(k))).map(a=>a.name);
+   const prompt=[
+    'Convert the complete personal life context into an actionable operating system. Read every section, not only the first one.',
+    'Return JSON only with arrays projects, tasks, routines.',
+    'projects: create one meaningful project per active life area where ongoing work exists. Fields: workspace,title,description.',
+    'tasks: create specific actionable tasks from responsibilities, deliverables, follow-ups, preparation, reviews, reporting, planning and recurring work. Include important work for every active area. Fields: workspace,title,description,priority,projectTitle,plannedDate,hardDeadline. Use null dates unless the source gives a real date. Create separate preparation and final-check tasks when the source gives a lead time or deadline. Do not create vague tasks.',
+    'routines: only activities clearly stated as recurring. Fields: workspace,title,description,frequency,weekdays,scheduledTime,durationMinutes. Weekdays use Monday=0 through Sunday=6. Do not invent weekdays or times. Omit a routine if its recurrence is clear but its required schedule is unknown.',
+    'Do not create tasks for background facts, completed work, achievements or preferences. Do not invent facts, dates, deadlines, people, owners, times or recurrence. Use only the supplied workspace names. Preserve exact names of courses, teams, events and deliverables where useful.',
+    'Create enough detail to represent the actual workload, ideally 30 to 65 useful tasks across all active areas. Avoid duplicates and generic filler. A task should describe one clear next action.',
+    'JSON schema: {"summary":"...","projects":[{"workspace":"...","title":"...","description":"..."}],"tasks":[{"workspace":"...","title":"...","description":"...","priority":"low|medium|high|urgent","projectTitle":"...","plannedDate":null,"hardDeadline":null}],"routines":[{"workspace":"...","title":"...","description":"...","frequency":"daily|weekly|monthly","weekdays":[],"scheduledTime":null,"durationMinutes":null}]}'
+   ].join(' ');
+   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify({lifeContext:source.slice(0,65000),availableWorkspaces:allowedAreas})}],temperature:0.1,max_tokens:9000,response_format:{type:'json_object'}});
+   const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
+   const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('No structured response');
+   const parsed=JSON.parse(match[0]);
+   const validWorkspace=(v:any)=>allowedAreas.find(name=>name.toLowerCase()===String(v||'').trim().toLowerCase())||'';
+   const aiProjects=(Array.isArray(parsed.projects)?parsed.projects:[]).slice(0,12).map((x:any)=>[validWorkspace(x.workspace),String(x.title||'').trim().slice(0,180),String(x.description||'').slice(0,1200)]).filter((x:any)=>x[0]&&x[1].length>2);
+   const aiTasks=(Array.isArray(parsed.tasks)?parsed.tasks:[]).slice(0,80).map((x:any)=>[validWorkspace(x.workspace),String(x.title||'').trim().slice(0,180),String(x.description||'').slice(0,1200),['low','medium','high','urgent'].includes(x.priority)?x.priority:'medium',String(x.projectTitle||'').trim(),typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)?x.plannedDate:null,typeof x.hardDeadline==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.hardDeadline)?x.hardDeadline:null]).filter((x:any)=>x[0]&&x[1].length>2);
+   const aiRoutines=(Array.isArray(parsed.routines)?parsed.routines:[]).slice(0,30).map((x:any)=>[validWorkspace(x.workspace),String(x.title||'').trim().slice(0,180),String(x.description||'').slice(0,1200),['daily','weekly','monthly'].includes(x.frequency)?x.frequency:'',Array.isArray(x.weekdays)?[...new Set(x.weekdays.map(Number).filter((d:number)=>Number.isInteger(d)&&d>=0&&d<=6))]:[],typeof x.scheduledTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.scheduledTime)?x.scheduledTime:null,Number(x.durationMinutes)>0?Math.min(1440,Number(x.durationMinutes)):null]).filter((x:any)=>x[0]&&x[1].length>2&&x[3]&&(x[3]!=='weekly'||x[4].length>0));
+   if(aiProjects.length&&aiTasks.length){projects.splice(0,projects.length,...aiProjects);tasks.splice(0,tasks.length,...aiTasks);if(aiRoutines.length)routines.splice(0,routines.length,...aiRoutines);contextAnalysisMode='ai';}
+  }catch(error){contextAnalysisMode='template_fallback';}
+ }
  const workspaceIds:Record<string,string>={},projectIds:Record<string,string>={},created={workspaces:0,projects:0,tasks:0,routines:0,records:0},skipped={projects:0,tasks:0,routines:0};
  for(const area of areas){
   if(!area.keys.some(k=>lower.includes(k)))continue;
@@ -819,11 +844,11 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
   if(old){projectIds[area]=String(old.id);skipped.projects++;continue;}
   const projectId=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(projectId,u.id,wid,title,description,'active').run();projectIds[area]=projectId;created.projects++;
  }
- for(const [area,title,details,priority] of tasks){
+ for(const [area,title,details,priority,projectTitle,plannedDate,hardDeadline] of tasks){
   const wid=workspaceIds[area];if(!wid)continue;
   const old=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND workspace_id=? AND lower(title)=lower(?) LIMIT 1').bind(u.id,wid,title).first();
   if(old){skipped.tasks++;continue;}
-  const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,project_id,title,details,status,priority) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,wid,projectIds[area]||null,title,details,'not_started',priority).run();
+  const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,project_id,title,details,status,priority,planned_date,hard_deadline) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,wid,projectIds[area]||null,title,details,'not_started',priority,plannedDate||null,hardDeadline||null).run();
   await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from the saved Life Setup context').run();created.tasks++;
  }
  for(const [area,title,description,frequency,weekdays,time,duration] of routines){
@@ -832,7 +857,7 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
   if(old){skipped.routines++;continue;}
   await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,wid,title,description,frequency,1,JSON.stringify(weekdays),new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),time,duration,15).run();created.routines++;
  }
- return c.json({ok:true,created,skipped,workspaceCount:Object.keys(workspaceIds).length,message:'Created missing foundational items from your saved Life Setup context. Existing matching items were left unchanged.'});
+ return c.json({ok:true,created,skipped,workspaceCount:Object.keys(workspaceIds).length,analysisMode:contextAnalysisMode,message:contextAnalysisMode==='ai'?'AI analysed your saved context and created structured items across the identified life areas. Existing matching items were left unchanged.':'AI analysis was unavailable, so the basic starter structure was used. Existing matching items were left unchanged.'});
 });
 
 app.post('/api/ask',async(c)=>{
