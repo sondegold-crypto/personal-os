@@ -434,6 +434,65 @@ app.post('/api/context/suggestions/implement',async(c)=>{
  }
  return c.json({ok:true,created,skipped});
 });
+app.post('/api/life-setup/implement',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>(),source=String(b.source||'').trim();
+ const areas=Array.isArray(b.workspaces)?b.workspaces.filter((x:any)=>x&&x.selected):[];
+ const items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.selected):[];
+ if(!source)return c.json({error:'Your source context is empty. Return to the review and add your information.'},400);
+ if(!areas.length&&!items.length)return c.json({error:'Select at least one workspace or suggestion.'},400);
+ const normalise=(v:string)=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+ const workspaceIds:Record<string,string>={},errors:string[]=[],created={workspaces:0,records:0,tasks:0,routines:0,projects:0},skipped={records:0,tasks:0,routines:0,projects:0};
+ try{
+  const old=await c.env.DB.prepare("SELECT id FROM context_entries WHERE user_id=? AND workspace_id IS NULL AND title='Life setup master context' ORDER BY updated_at DESC LIMIT 1").bind(u.id).first<any>();
+  if(old)await c.env.DB.prepare("UPDATE context_entries SET body=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?").bind(source,old.id,u.id).run();
+  else await c.env.DB.prepare("INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type) VALUES(?,?,NULL,?,?,?)").bind(crypto.randomUUID(),u.id,'Life setup master context',source,'life_setup').run();
+ }catch(e:any){return c.json({error:'Could not save your main life context: '+String(e?.message||e)},500);}
+ for(const area of areas){
+  const name=String(area.name||'').trim();if(!name)continue;
+  try{
+   let workspace=await c.env.DB.prepare("SELECT id FROM workspaces WHERE user_id=? AND lower(name)=lower(?) LIMIT 1").bind(u.id,name).first<any>();
+   if(!workspace){const id=crypto.randomUUID();await c.env.DB.prepare("INSERT INTO workspaces(id,user_id,name,description,color,icon,timezone) VALUES(?,?,?,?,?,?,?)").bind(id,u.id,name,String(area.description||''),String(area.color||'#4A6444'),String(area.icon||'folder'),'Africa/Lagos').run();workspace={id};created.workspaces++;}
+   workspaceIds[normalise(name)]=String(workspace.id);
+   const record=await c.env.DB.prepare("SELECT id FROM workspace_records WHERE user_id=? AND workspace_id=? AND title='Life setup context' LIMIT 1").bind(u.id,workspace.id).first<any>();
+   const relevant=source.split(/\n+/).filter((line:string)=>Array.isArray(area.keys)&&area.keys.some((key:string)=>line.toLowerCase().includes(String(key).toLowerCase())));
+   const body=String(area.description||'')+'\n\n'+(relevant.join('\n')||source.slice(0,5000));
+   if(record)await c.env.DB.prepare("UPDATE workspace_records SET body=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?").bind(body,record.id,u.id).run();
+   else{await c.env.DB.prepare("INSERT INTO workspace_records(id,user_id,workspace_id,title,body,record_type) VALUES(?,?,?,?,?,?)").bind(crypto.randomUUID(),u.id,workspace.id,'Life setup context',body,'context').run();created.records++;}
+  }catch(e:any){errors.push('Workspace "'+name+'": '+String(e?.message||e));}
+ }
+ const pools:any={task:new Set<string>(),routine:new Set<string>(),project:new Set<string>()};
+ for(const kind of ['task','routine','project']){const q=await c.env.DB.prepare("SELECT title FROM "+(kind==='task'?'tasks':kind==='routine'?'routines':'projects')+" WHERE user_id=?").bind(u.id).all<any>();for(const row of q.results||[])pools[kind].add(normalise(row.title));}
+ for(const item of items){
+  const title=String(item.title||'').trim();if(!title){errors.push('Skipped an item with an empty title.');continue;}
+  const kind=['task','routine','project'].includes(item.kind)?item.kind:'task';
+  const key=normalise(item.workspaceKey||'');
+  const wid=key?workspaceIds[key]||null:null;
+  if(key&&!wid){const existing=await c.env.DB.prepare("SELECT id FROM workspaces WHERE user_id=? AND lower(name)=lower(?) LIMIT 1").bind(u.id,String(item.workspaceKey)).first<any>();if(existing)workspaceIds[key]=String(existing.id);}
+  const resolvedWid=key?workspaceIds[key]||null:null;
+  const normalizedTitle=normalise(title);
+  if(pools[kind].has(normalizedTitle)){skipped[kind]++;continue;}
+  try{
+   const id=crypto.randomUUID();
+   if(kind==='routine'){
+    const frequency=['daily','weekly','monthly','custom'].includes(item.frequency)?item.frequency:'daily';
+    const weekdays=Array.isArray(item.weekdays)?item.weekdays.filter((x:any)=>Number.isInteger(x)&&x>=0&&x<=6):[];
+    if(frequency==='weekly'&&!weekdays.length){errors.push('Routine "'+title+'": choose at least one weekday.');continue;}
+    await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,end_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,resolvedWid,title,String(item.description||''),frequency,Math.max(1,Number(item.intervalValue)||1),JSON.stringify(weekdays),String(item.startDate||new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'})),item.endDate||null,item.scheduledTime||null,Number(item.durationMinutes)||null,Number(item.reminderMinutes)||15).run();
+    created.routines++;
+   }else if(kind==='project'){
+    await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status,start_date,target_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,resolvedWid,title,String(item.description||''),'active',null,item.plannedDate||item.targetDate||null).run();created.projects++;
+   }else{
+    await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,hard_deadline,start_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,resolvedWid,title,String(item.description||''),'not_started',['low','medium','high','urgent'].includes(item.priority)?item.priority:'medium',item.plannedDate||null,item.hardDeadline||null,item.scheduledTime||null,Number(item.durationMinutes)||null,Number(item.reminderMinutes)||15).run();
+    await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();created.tasks++;
+   }
+   pools[kind].add(normalizedTitle);
+  }catch(e:any){errors.push(kind+' "'+title+'": '+String(e?.message||e));}
+ }
+ const total=Object.values(created).reduce((a:number,b:number)=>a+b,0),skippedTotal=Object.values(skipped).reduce((a:number,b:number)=>a+b,0);
+ return c.json({ok:errors.length===0,created,skipped,total,skippedTotal,errors,workspaceIds});
+});
+
 app.post('/api/ask',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const b=await c.req.json<any>();const question=String(b.question||'').trim();if(!question)return c.json({error:'Ask a question first.'},400);
