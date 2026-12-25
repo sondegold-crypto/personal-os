@@ -687,7 +687,7 @@ app.post('/api/context/suggestions',async(c)=>{
   c.env.DB.prepare("SELECT id,title,status,target_date,workspace_id FROM projects WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all()
  ]);
  let analysisMode='rules',analysisSummary='Suggestions were prepared using the built-in rules engine.';
- let clarifyingQuestions:string[]=[];
+ let clarifyingQuestions:string[]=[],lifeMap:any=null;
  if(!c.env.AI)return c.json({error:'AI context analysis is not available in this deployment. No sentence-based fallback will create tasks.'},503);
  try{
    const [allWorkspaces,existingContexts]=await Promise.all([
@@ -742,7 +742,7 @@ app.post('/api/context/suggestions',async(c)=>{
    const used=new Set<string>();
    for(const item of aiItems){const key=normaliseTitleForAI(item.title);if(!key||used.has(key))continue;if(item.kind==='routine'&&item.frequency==='weekly'&&!item.weekdays.length)continue;suggestions.push(item);used.add(key);}
    const mapKeys=['lifeAreas','responsibilities','goals','projects','recurringCommitments','fixedCommitments','preferences','constraints','people','background'];
-   const lifeMap:any={};
+   lifeMap={};
    for(const key of mapKeys){const rows=Array.isArray(parsed.lifeMap?.[key])?parsed.lifeMap[key]:[];lifeMap[key]=rows.slice(0,12).map((row:any)=>({label:String(row?.label||'').trim().slice(0,160),detail:String(row?.detail||'').trim().slice(0,600),evidence:String(row?.evidence||'').trim().slice(0,400)})).filter((row:any)=>row.label&&row.detail);}
    analysisMode='ai';analysisSummary=String(parsed.summary||'AI reviewed your context and prepared a structured life map and actionable proposals.');clarifyingQuestions=Array.isArray(parsed.clarifyingQuestions)?parsed.clarifyingQuestions.filter((x:any)=>typeof x==='string').slice(0,8):[];
  }catch(error:any){const diagnostic=String(error?.message||error||'Unknown analysis error').replace(/[\\r\\n]+/g,' ').slice(0,500);console.error('Context intelligence analysis failed:',diagnostic);return c.json({error:'Personal OS could not complete its context analysis. '+diagnostic+' No basic sentence-to-task fallback was used.'},503);}
