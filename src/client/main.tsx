@@ -21,6 +21,7 @@ const dateLabel=(d:string,opts:Intl.DateTimeFormatOptions={month:'short',day:'nu
 const json=async(url:string,init?:RequestInit)=>{const r=await fetch(url,{...init,headers:{'Content-Type':'application/json',...(init?.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||'Something went wrong');return data;};
 const post=(body:any)=>({method:'POST',body:JSON.stringify(body)});
 const patch=(body:any)=>({method:'PATCH',body:JSON.stringify(body)});
+const urlBase64ToUint8Array=(value:string)=>{const padding='='.repeat((4-value.length%4)%4),base=(value+padding).replace(/-/g,'+').replace(/_/g,'/'),raw=atob(base);return Uint8Array.from(raw,c=>c.charCodeAt(0));};
 
 
 function VoiceInput({onText,prompt}:{onText:(text:string)=>void;prompt:string}){
@@ -135,30 +136,10 @@ function App(){
  async function implementContextSuggestions(){const selected=contextSuggestions.filter(x=>x.selected);if(!selected.length)return;if(selected.some(x=>x.kind==='routine'&&x.frequency==='weekly'&&!(x.weekdays||[]).length)){setNotice('Choose at least one weekday for each weekly routine before adding it.');return;}setContextBusy(true);try{const d=await json('/api/context/suggestions/implement',post({workspaceId:page==='Workspace'?workspaceId:null,suggestions:selected}));setNotice(d.created+' items added'+(d.skipped?' · '+d.skipped+' existing item'+(d.skipped===1?' was':'s were')+' skipped to prevent duplicates':'')+'.');setContextSuggestions([]);await refresh();if(page==='Workspace')await loadWorkspace(workspaceId);}catch(e:any){setNotice(e.message)}finally{setContextBusy(false)}}
  async function askPersonalOS(e:React.FormEvent){e.preventDefault();setContextBusy(true);try{setAskResults(await json('/api/ask',post({question:askQuestion,workspaceId:page==='Workspace'?workspaceId:null})));}catch(e:any){setNotice(e.message)}finally{setContextBusy(false)}}
 
- async function savePrefs(e:React.FormEvent){e.preventDefault();try{await json('/api/notification-preferences',{method:'PUT',body:JSON.stringify(prefs)});setNotice('Notification preferences saved. Browser reminders work while Personal OS is open.');}catch(e:any){setNotice(e.message)}}
- async function enableBrowserNotifications(){if(!('Notification' in window)){setNotice('This browser does not support notifications.');return;}const permission=await Notification.requestPermission();if(permission==='granted'){setPrefs((p:any)=>({...p,pushEnabled:true}));await showAppNotification('Personal OS notifications enabled',{body:'You can receive reminders from Personal OS on this device.'});setNotice('Notifications enabled on this device. Scheduled reminders still need the app open until background push is connected.');}else setNotice('Notification permission was not granted. You can change it in your browser settings.');}
- async function sendTestNotification(){
-  if(!('Notification' in window)){setNotice('This browser does not support notifications. Try a supported browser or install Personal OS on your phone if Safari offers that option.');return;}
-  try{
-   let permission=Notification.permission;
-   if(permission!=='granted')permission=await Notification.requestPermission();
-   if(permission!=='granted'){setNotice(permission==='denied'?'Notifications are blocked for this site. Allow them in your browser or device settings, then try again.':'Notification permission was not granted.');return;}
-   if('serviceWorker' in navigator){
-    let registration=await navigator.serviceWorker.getRegistration();
-    if(!registration)registration=await navigator.serviceWorker.register('/sw.js');
-    if(registration){
-     await navigator.serviceWorker.ready;
-     await registration.showNotification('Personal OS test notification',{body:'Your device can display Personal OS notifications. This confirms local notification permission, not background push delivery.',icon:'/icon.svg',badge:'/icon.svg',tag:'personal-os-test-'+Date.now(),data:{url:'/'}});
-     setPrefs((p:any)=>({...p,pushEnabled:true}));
-     setNotice('Test notification sent. Check your device notification centre. Background reminders still need push delivery to be connected.');
-     return;
-    }
-   }
-   new Notification('Personal OS test notification',{body:'Your browser can display Personal OS notifications.'});
-   setPrefs((p:any)=>({...p,pushEnabled:true}));
-   setNotice('Test notification sent. Check your browser notifications.');
-  }catch(error:any){setNotice('The test notification could not be displayed. '+String(error?.message||'Check site notification permissions and try again.'));}
- }
+ async function savePrefs(e:React.FormEvent){e.preventDefault();try{await json('/api/notification-preferences',{method:'PUT',body:JSON.stringify(prefs)});setNotice('Notification preferences saved. Background push is sent to devices with an active subscription.');}catch(e:any){setNotice(e.message)}}
+ async function enableBrowserNotifications(){try{if(!('Notification' in window)||!('serviceWorker' in navigator)||!('PushManager' in window)){setNotice('This browser does not support background push. On iPhone or iPad, add Personal OS to your Home Screen and open it there first.');return;}const isAppleMobile=/iPhone|iPad|iPod/.test(navigator.userAgent),standalone=window.matchMedia('(display-mode: standalone)').matches||(navigator as any).standalone===true;if(isAppleMobile&&!standalone){setNotice('On iPhone or iPad, add Personal OS to your Home Screen, open the installed app, then enable push notifications.');return;}let permission=Notification.permission;if(permission!=='granted')permission=await Notification.requestPermission();if(permission!=='granted'){setNotice('Notification permission was not granted. Check this site in your browser or device settings.');return;}const registration=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;const key=await json('/api/push/public-key');const existing=await registration.pushManager.getSubscription();const subscription=existing||await registration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(key.publicKey)});await json('/api/push/subscribe',post({subscription:subscription.toJSON()}));await json('/api/notification-preferences',{method:'PUT',body:JSON.stringify({...prefs,pushEnabled:true})});setPrefs((p:any)=>({...p,pushEnabled:true}));setNotice('Background push is enabled on this device. You can now receive scheduled reminders when Personal OS is closed.');}catch(e:any){setNotice('Could not enable background push. '+String(e?.message||'Check notification permission and try again.'));}}
+ async function disablePushNotifications(){try{await json('/api/push/subscribe',{method:'DELETE'});setPrefs((p:any)=>({...p,pushEnabled:false}));setNotice('Background push has been disabled for this device.');}catch(e:any){setNotice(e.message||'Could not disable push notifications.');}}
+ async function sendTestNotification(){try{const d=await json('/api/push/test',post({}));setNotice('Background test notification sent to '+d.sent+' subscribed device(s).');}catch(e:any){setNotice(e.message||'The background test notification could not be delivered.');}}
  function toggleDictation(){const w=window as any;const Speech=w.SpeechRecognition||w.webkitSpeechRecognition;if(!Speech){setNotice('Voice typing is not supported in this browser. Try Chrome on your phone or computer.');return;}if(recognitionRef.current){recognitionRef.current.stop();recognitionRef.current=null;setListening(false);return;}const rec=new Speech();rec.lang='en-NG';rec.continuous=true;rec.interimResults=false;rec.onresult=(event:any)=>{let words='';for(let i=event.resultIndex;i<event.results.length;i++)if(event.results[i].isFinal)words+=event.results[i][0].transcript+' ';if(words)setDaylog(old=>(old?old+' ':'')+words.trim());};rec.onerror=()=>{setListening(false);recognitionRef.current=null;setNotice('Voice capture stopped. You can continue typing your entry.');};rec.onend=()=>{setListening(false);recognitionRef.current=null;};recognitionRef.current=rec;rec.start();setListening(true);}
  const activeWorkspace=workspaces.find(w=>w.id===workspaceId);
  const activeTasks=tasks.filter(t=>t.status!=='completed'&&t.status!=='cancelled'&&!t.paused_until);
