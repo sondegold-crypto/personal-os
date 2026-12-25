@@ -822,7 +822,7 @@ app.post('/api/life-setup/implement',async(c)=>{
  const areas=Array.isArray(b.workspaces)?b.workspaces.filter((x:any)=>x&&x.selected):[];
  const items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.selected):[];
  if(!source)return c.json({error:'Your source context is empty. Return to the review and add your information.'},400);
- if(!areas.length&&!items.length)return c.json({error:'Select at least one workspace or suggestion.'},400);
+ if(!areas.length&&!items.length&&!(b.lifeMap&&typeof b.lifeMap==='object'))return c.json({error:'Select at least one workspace or suggestion, or save the reviewed life map.'},400);
  try{if(b.lifeMap&&typeof b.lifeMap==='object'){const mapBody=JSON.stringify(b.lifeMap).slice(0,50000);const oldMap=await c.env.DB.prepare("SELECT id FROM context_entries WHERE user_id=? AND workspace_id IS NULL AND title='Structured life map' LIMIT 1").bind(u.id).first<any>();if(oldMap)await c.env.DB.prepare("UPDATE context_entries SET body=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?").bind(mapBody,oldMap.id,u.id).run();else await c.env.DB.prepare("INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type) VALUES(?,?,NULL,?,?,?)").bind(crypto.randomUUID(),u.id,'Structured life map',mapBody,'life_map').run();}}catch(e:any){return c.json({error:'Could not save the structured life map: '+String(e?.message||e)},500);}
  const normalise=(v:string)=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  const workspaceIds:Record<string,string>={},errors:string[]=[],created={workspaces:0,records:0,tasks:0,routines:0,projects:0},skipped={records:0,tasks:0,routines:0,projects:0};
