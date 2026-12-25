@@ -576,7 +576,7 @@ app.post('/api/context/suggestions',async(c)=>{
    const used=new Set<string>();
    for(const item of aiItems){const key=normaliseTitleForAI(item.title);if(!key||used.has(key))continue;if(item.kind==='routine'&&item.frequency==='weekly'&&!item.weekdays.length)continue;suggestions.push(item);used.add(key);}
    analysisMode='ai';analysisSummary=String(parsed.summary||'AI reviewed your context and prepared a small set of actionable proposals.');clarifyingQuestions=Array.isArray(parsed.clarifyingQuestions)?parsed.clarifyingQuestions.filter((x:any)=>typeof x==='string').slice(0,8):[];
- }catch(error){return c.json({error:'Personal OS could not complete its context analysis. No basic sentence-to-task fallback was used. Please try again.'},503);}
+ }catch(error:any){const diagnostic=String(error?.message||error||'Unknown analysis error').replace(/[\\r\\n]+/g,' ').slice(0,500);console.error('Context intelligence analysis failed:',diagnostic);return c.json({error:'Personal OS could not complete its context analysis. '+diagnostic+' No basic sentence-to-task fallback was used.'},503);}
  function normaliseTitleForAI(value:string){return String(value||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();}
  const normalise=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  const words=(value:string)=>new Set(normalise(value).split(' ').filter((x:string)=>x.length>2));
