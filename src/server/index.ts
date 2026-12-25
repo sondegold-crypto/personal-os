@@ -553,11 +553,42 @@ app.post('/api/context/suggestions',async(c)=>{
     'Limit suggestions to the 25 most useful, actionable items across the entire context, not per paragraph. Prefer one well-designed routine for a repeated responsibility instead of separate tasks for every mention. Merge repeated descriptions of the same responsibility. A task needs a concrete next action or stated deliverable. A project needs a meaningful outcome with multiple steps. A routine needs an explicitly recurring activity. If the source does not establish a useful action or schedule, keep it as context and ask a question instead. Do not generate generic tasks such as manage my life, stay organised or keep improving.'
    ].join(' ');
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
-   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:systemPrompt},{role:'user',content:prompt}],temperature:0.1,max_tokens:6500,response_format:{type:'json_object'}});
-   const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
-   const jsonMatch=raw.match(/\{[\s\S]*\}/);
-   if(!jsonMatch)throw new Error('The model did not return structured JSON.');
-   const parsed=JSON.parse(jsonMatch[0]);
+   const messages=[{role:'system',content:systemPrompt},{role:'user',content:prompt}];
+   const extractText=(value:any,depth=0):string=>{
+    if(depth>5||value==null)return '';
+    if(typeof value==='string')return value;
+    if(Array.isArray(value))return value.map((part:any)=>extractText(part,depth+1)).filter(Boolean).join('\\n');
+    if(typeof value==='object'){
+     for(const key of ['response','output_text','text','content'])if(typeof value[key]==='string'&&value[key].trim())return value[key];
+     for(const key of ['choices','output','result','message','content'])if(value[key]!==undefined){const found=extractText(value[key],depth+1);if(found)return found;}
+    }
+    return '';
+   };
+   const parseModelResult=(value:any)=>{
+    if(value&&typeof value==='object'&&!Array.isArray(value)&&Array.isArray(value.suggestions))return value;
+    const raw=extractText(value).trim();
+    const cleaned=raw.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();
+    const start=cleaned.indexOf('{');
+    if(start<0)throw new Error('The model returned no JSON object. Response fields: '+(value&&typeof value==='object'?Object.keys(value).join(', '):typeof value));
+    let depth=0,inString=false,escaped=false,end=-1;
+    for(let i=start;i<cleaned.length;i++){
+     const ch=cleaned[i];
+     if(inString){if(escaped)escaped=false;else if(ch==='\\\\')escaped=true;else if(ch==='"')inString=false;continue;}
+     if(ch==='"'){inString=true;continue;}
+     if(ch==='{')depth++;else if(ch==='}'&&--depth===0){end=i;break;}
+    }
+    if(end<0)throw new Error('The model response contained incomplete JSON. Response preview: '+cleaned.slice(0,220));
+    try{return JSON.parse(cleaned.slice(start,end+1));}
+    catch{throw new Error('The model returned invalid JSON. Response preview: '+cleaned.slice(start,Math.min(end+1,start+220)));}
+   };
+   let modelResult:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages,temperature:0.1,max_tokens:6500,response_format:{type:'json_object'}});
+   let parsed:any;
+   try{parsed=parseModelResult(modelResult);}
+   catch(firstError){
+    console.warn('Context intelligence JSON mode retry:',String((firstError as any)?.message||firstError).slice(0,300));
+    modelResult=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages,temperature:0.1,max_tokens:6500});
+    parsed=parseModelResult(modelResult);
+   }
    const allowedWorkspaces=new Set((allWorkspaces.results||[]).map((x:any)=>String(x.name||'')));
    const cleanRoutineTitle=(value:string)=>{
     let title=String(value||'').trim().replace(/^(?:i want to|i need to|i should|i must|i plan to|my goal is to)\s+/i,'');
