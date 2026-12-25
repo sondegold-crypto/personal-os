@@ -36,7 +36,7 @@ function parseAIJson(value:any):any {
   let depth=0,inString=false,escaped=false;
   for(let i=start;i<cleaned.length;i++){
    const ch=cleaned[i];
-   if(inString){if(escaped)escaped=false;else if(ch==='\\\\')escaped=true;else if(ch==='"')inString=false;continue;}
+   if(inString){if(escaped)escaped=false;else if(ch==='\\')escaped=true;else if(ch==='"')inString=false;continue;}
    if(ch==='"'){inString=true;continue;}
    if(ch==='{')depth++;
    else if(ch==='}'&&--depth===0){try{return JSON.parse(cleaned.slice(start,i+1));}catch{break;}}
