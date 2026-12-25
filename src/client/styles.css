@@ -383,3 +383,12 @@
 .year-goal-log-entry p{font-size:12px;line-height:1.6;color:#66715f;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .year-goal-modal-footer{display:flex;justify-content:flex-end;border-top:1px solid #edf0e9;padding-top:12px}
 @media(max-width:600px){.year-goal-modal-backdrop{padding:8px;align-items:flex-end}.year-goal-modal{max-height:92dvh;border-radius:16px 16px 8px 8px;padding:17px}.year-goal-modal-head h2{font-size:17px}}
+
+
+/* Active life phase visibility across the app */
+.active-phase-banner{display:flex;align-items:center;gap:14px;padding:16px 18px;margin:0 0 22px;border:1px solid rgba(74,100,68,.25);border-radius:16px;background:rgba(74,100,68,.07)}
+.active-phase-banner-icon{width:38px;height:38px;flex:0 0 38px;border-radius:12px;display:grid;place-items:center;background:rgba(74,100,68,.13);color:var(--green,#4A6444)}
+.active-phase-banner-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:3px}
+.active-phase-banner-copy strong{font-size:14px;color:var(--text,#20251f)}
+.active-phase-banner-copy p,.active-phase-banner-copy small{margin:0;color:var(--muted,#737970);font-size:12px;line-height:1.5}
+@media(max-width:640px){.active-phase-banner{align-items:flex-start;flex-wrap:wrap;padding:13px}.active-phase-banner-copy{width:calc(100% - 54px);flex:1}.active-phase-banner>.text-button{margin-left:52px}}
