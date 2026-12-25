@@ -234,6 +234,83 @@ app.patch('/api/goals/:id',async(c)=>{
 app.delete('/api/goals/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const r=await c.env.DB.prepare('DELETE FROM goals WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true}):c.json({error:'Goal not found.'},404);});
 
 
+
+/* Annual planning, quarterly goals and evidence-based reviews */
+app.get('/api/year-planner',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const year=Math.max(2000,Math.min(2100,Number(c.req.query('year'))||Number(new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}).slice(0,4))));
+ const [plan,goals,workspaces,reviews]=await Promise.all([
+  c.env.DB.prepare('SELECT * FROM year_plans WHERE user_id=? AND year=?').bind(u.id,year).first(),
+  c.env.DB.prepare('SELECT * FROM goals WHERE user_id=? AND (plan_year=? OR (plan_year IS NULL AND target_date>=? AND target_date<=?)) ORDER BY plan_quarter,target_date,title').bind(u.id,year,year+'-01-01',year+'-12-31').all(),
+  c.env.DB.prepare("SELECT w.id,w.name,w.color,COUNT(t.id) AS planned,SUM(CASE WHEN t.status='completed' THEN 1 ELSE 0 END) AS completed,SUM(CASE WHEN t.status NOT IN ('completed','cancelled') AND t.planned_date<? THEN 1 ELSE 0 END) AS overdue FROM workspaces w LEFT JOIN tasks t ON t.workspace_id=w.id AND t.user_id=w.user_id WHERE w.user_id=? GROUP BY w.id,w.name,w.color ORDER BY w.name").bind(year+'-01-01',u.id).all(),
+  c.env.DB.prepare('SELECT * FROM planning_reviews WHERE user_id=? AND year=? ORDER BY period_end DESC LIMIT 30').bind(u.id,year).all()
+ ]);
+ return c.json({year,plan:plan||null,goals:goals.results||[],areas:workspaces.results||[],reviews:reviews.results||[]});
+});
+app.post('/api/year-planner',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>(),year=Number(b.year),vision=String(b.vision||'').slice(0,12000),theme=String(b.annualTheme||'').slice(0,240),areas=Array.isArray(b.focusAreas)?b.focusAreas.slice(0,20):[];
+ if(!Number.isInteger(year)||year<2000||year>2100)return c.json({error:'Enter a valid planning year.'},400);
+ await c.env.DB.prepare("INSERT INTO year_plans(id,user_id,year,vision,annual_theme,focus_areas) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,year) DO UPDATE SET vision=excluded.vision,annual_theme=excluded.annual_theme,focus_areas=excluded.focus_areas,updated_at=CURRENT_TIMESTAMP").bind(crypto.randomUUID(),u.id,year,vision,theme,JSON.stringify(areas)).run();
+ const plan=await c.env.DB.prepare('SELECT * FROM year_plans WHERE user_id=? AND year=?').bind(u.id,year).first();
+ return c.json({ok:true,plan});
+});
+app.post('/api/year-planner/goals',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>(),title=String(b.title||'').trim(),year=Number(b.year),quarter=['Q1','Q2','Q3','Q4'].includes(b.quarter)?b.quarter:null;
+ if(!title||title.length>240)return c.json({error:'Add a clear goal title.'},400);
+ if(!Number.isInteger(year)||year<2000||year>2100)return c.json({error:'Choose a valid year.'},400);
+ if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid life area.'},400);
+ const id=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO goals(id,user_id,workspace_id,title,description,status,target_date,target_value,current_value,unit,plan_year,plan_quarter,life_area,success_measure,review_cadence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,String(b.description||''), 'active',b.targetDate||null,b.targetValue===''||b.targetValue==null?null:Number(b.targetValue),b.currentValue===''||b.currentValue==null?0:Number(b.currentValue),String(b.unit||''),year,quarter,String(b.lifeArea||''),String(b.successMeasure||''),['daily','weekly','monthly','quarterly'].includes(b.reviewCadence)?b.reviewCadence:'weekly').run();
+ return c.json({ok:true,id},201);
+});
+app.post('/api/year-planner/reviews',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>(),year=Number(b.year),type=['weekly','monthly','quarterly','annual'].includes(b.reviewType)?b.reviewType:'weekly',start=String(b.periodStart||''),end=String(b.periodEnd||'');
+ if(!Number.isInteger(year)||!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||start>end)return c.json({error:'Choose a valid review period.'},400);
+ const [tasks,routines,goals,areas]=await Promise.all([
+  c.env.DB.prepare("SELECT status,priority,workspace_id,planned_date,title FROM tasks WHERE user_id=? AND planned_date>=? AND planned_date<=?").bind(u.id,start,end).all(),
+  c.env.DB.prepare("SELECT status,log_date,routine_id FROM routine_logs WHERE user_id=? AND log_date>=? AND log_date<=?").bind(u.id,start,end).all(),
+  c.env.DB.prepare("SELECT title,status,plan_quarter,life_area,target_date,target_value,current_value,unit FROM goals WHERE user_id=? AND (plan_year=? OR (target_date>=? AND target_date<=?))").bind(u.id,year,year+'-01-01',year+'-12-31').all(),
+  c.env.DB.prepare("SELECT id,name FROM workspaces WHERE user_id=?").bind(u.id).all()
+ ]);
+ const all=tasks.results||[],done=all.filter((x:any)=>x.status==='completed').length,open=all.filter((x:any)=>!['completed','cancelled'].includes(x.status)).length,late=all.filter((x:any)=>!['completed','cancelled'].includes(x.status)&&x.planned_date<end).length;
+ const logs=routines.results||[],completedLogs=logs.filter((x:any)=>x.status==='completed').length;
+ const areaRows=(areas.results||[]).map((w:any)=>{const xs=all.filter((t:any)=>t.workspace_id===w.id),n=xs.length,d=xs.filter((t:any)=>t.status==='completed').length;return {name:w.name,planned:n,completed:d,completionRate:n?Math.round(d/n*100):0,open:xs.filter((t:any)=>!['completed','cancelled'].includes(t.status)).length};}).filter((x:any)=>x.planned>0).sort((a:any,b:any)=>a.completionRate-b.completionRate);
+ const metrics={tasksPlanned:all.length,tasksCompleted:done,tasksOpen:open,overdueAtPeriodEnd:late,taskCompletionRate:all.length?Math.round(done/all.length*100):0,routineCheckins:logs.length,routinesCompleted:completedLogs,routineCompletionRate:logs.length?Math.round(completedLogs/logs.length*100):0,areas:areaRows,goals:(goals.results||[]).map((g:any)=>({title:g.title,status:g.status,quarter:g.plan_quarter,lifeArea:g.life_area,targetDate:g.target_date,targetValue:g.target_value,currentValue:g.current_value,unit:g.unit}))};
+ const id=crypto.randomUUID(),reflection=String(b.reflection||'').slice(0,12000);
+ await c.env.DB.prepare('INSERT INTO planning_reviews(id,user_id,year,review_type,period_start,period_end,summary,reflection,metrics_json) VALUES(?,?,?,?,?,?,?,?,?)').bind(id,u.id,year,type,start,end,'Review based on recorded task and routine activity.',reflection,JSON.stringify(metrics)).run();
+ return c.json({ok:true,review:{id,year,review_type:type,period_start:start,period_end:end,summary:'Review based on recorded task and routine activity.',reflection,metrics_json:JSON.stringify(metrics)},metrics});
+});
+app.post('/api/year-planner/chat',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ if(!c.env.AI)return c.json({error:'AI review chat is unavailable right now.'},503);
+ const b=await c.req.json<any>(),message=String(b.message||'').trim(),reviewId=String(b.reviewId||'');
+ if(!message)return c.json({error:'Write what happened or what you want to understand.'},400);
+ let review:any=null;
+ if(reviewId)review=await c.env.DB.prepare('SELECT * FROM planning_reviews WHERE id=? AND user_id=?').bind(reviewId,u.id).first();
+ const metrics=review?JSON.parse(String(review.metrics_json||'{}')):b.metrics||{};
+ const prior=review?await c.env.DB.prepare('SELECT role,content FROM planning_review_messages WHERE review_id=? AND user_id=? ORDER BY created_at DESC LIMIT 12').bind(reviewId,u.id).all():{results:[]};
+ const userId=crypto.randomUUID();
+ if(reviewId)await c.env.DB.prepare('INSERT INTO planning_review_messages(id,user_id,review_id,role,content) VALUES(?,?,?,?,?)').bind(userId,u.id,reviewId,'user',message).run();
+ try{
+  const system='You are the reflective planning coach inside Personal OS. Help the user understand their actual week or day without blame. Use the attached task and routine evidence as incomplete signals, not proof of how the person felt. Ask one focused question when context is missing. Help identify causes such as unrealistic workload, poor time estimates, interruptions, energy, unclear next actions, fixed commitments or competing priorities. Offer specific adjustments to time blocks, workload, routines and goal sequencing. Do not invent events, diagnose the user, or claim that a task was done unless the records show it. Return JSON only: {"reply":"clear conversational response","suggestions":[{"title":"specific proposed adjustment","reason":"why it may help","area":"life area or schedule","kind":"schedule|workload|routine|goal|reflection"}]}. Suggestions are drafts only. Never say you changed the user's plan.';
+  const history=(prior.results||[]).reverse().map((x:any)=>({role:x.role,content:x.content}));
+  const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:system},{role:'user',content:JSON.stringify({reviewMetrics:metrics,period:review?{start:review.period_start,end:review.period_end,type:review.review_type}:null})},...history,{role:'user',content:message}],temperature:0.3,max_tokens:1800,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
+  const parsed=parseAIJson(result),reply=String(parsed.reply||'I can help you review this. Tell me a little more about what interrupted your plan.').slice(0,5000),suggestions=Array.isArray(parsed.suggestions)?parsed.suggestions.slice(0,8):[];
+  if(reviewId)await c.env.DB.prepare('INSERT INTO planning_review_messages(id,user_id,review_id,role,content) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,reviewId,'assistant',reply).run();
+  return c.json({reply,suggestions});
+ }catch(e:any){if(reviewId)await c.env.DB.prepare('INSERT INTO planning_review_messages(id,user_id,review_id,role,content) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,reviewId,'assistant','I could not complete that reflection just now. Please try again.').run();return c.json({error:'The planning chat could not complete its response. '+String(e?.message||'Please try again.')},503);}
+});
+app.get('/api/year-planner/reviews/:id/messages',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const review=await c.env.DB.prepare('SELECT id FROM planning_reviews WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).first();
+ if(!review)return c.json({error:'Review not found.'},404);
+ const {results}=await c.env.DB.prepare('SELECT id,role,content,created_at FROM planning_review_messages WHERE review_id=? AND user_id=? ORDER BY created_at').bind(c.req.param('id'),u.id).all();
+ return c.json({messages:results||[]});
+});
+
 // Full task system. Recurrence metadata is stored on the series template; occurrences remain separate records.
 app.get('/api/tasks',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM tasks WHERE user_id=? AND workspace_id=? ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time,created_at DESC':'SELECT * FROM tasks WHERE user_id=? ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time,created_at DESC';
