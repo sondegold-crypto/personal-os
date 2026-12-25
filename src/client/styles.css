@@ -400,3 +400,5 @@
 .sidebar nav{min-height:max-content;}
 .sidebar .sidebar-bottom{margin-top:20px;padding-bottom:env(safe-area-inset-bottom,0px);}
 .sidebar:focus-within{scrollbar-color:#aeb9a6 transparent;}
+
+.week-plan-evidence{display:grid;gap:4px;margin-top:8px;padding:9px 11px;border-left:2px solid #cbd8c3;background:#f7f8f4;border-radius:0 7px 7px 0}.week-plan-evidence p{margin:0}.week-plan-evidence small{font-size:10px;color:#858d80;line-height:1.45}
