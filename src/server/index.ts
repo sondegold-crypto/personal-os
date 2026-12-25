@@ -252,14 +252,14 @@ async function ensureYearPlannerSchema(db:any){
 app.get('/api/year-planner',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
  const year=Math.max(2000,Math.min(2100,Number(c.req.query('year'))||Number(new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}).slice(0,4))));
- const [plan,goals,workspaces,reviews,progressLogs]=await Promise.all([
+ const [plan,goals,workspaces,reviews,progressLogs,lifeMapEntry]=await Promise.all([
   c.env.DB.prepare('SELECT * FROM year_plans WHERE user_id=? AND year=?').bind(u.id,year).first(),
   c.env.DB.prepare('SELECT * FROM goals WHERE user_id=? AND (plan_year=? OR (plan_year IS NULL AND target_date>=? AND target_date<=?)) ORDER BY plan_quarter,target_date,title').bind(u.id,year,year+'-01-01',year+'-12-31').all(),
   c.env.DB.prepare("SELECT w.id,w.name,w.color,COUNT(t.id) AS planned,SUM(CASE WHEN t.status='completed' THEN 1 ELSE 0 END) AS completed,SUM(CASE WHEN t.status NOT IN ('completed','cancelled') AND t.planned_date<? THEN 1 ELSE 0 END) AS overdue FROM workspaces w LEFT JOIN tasks t ON t.workspace_id=w.id AND t.user_id=w.user_id WHERE w.user_id=? GROUP BY w.id,w.name,w.color ORDER BY w.name").bind(year+'-01-01',u.id).all(),
   c.env.DB.prepare('SELECT * FROM planning_reviews WHERE user_id=? AND year=? ORDER BY period_end DESC LIMIT 30').bind(u.id,year).all(),
-  c.env.DB.prepare('SELECT l.* FROM goal_progress_logs l JOIN goals g ON g.id=l.goal_id WHERE l.user_id=? AND (g.plan_year=? OR (g.plan_year IS NULL AND g.target_date>=? AND g.target_date<=?)) ORDER BY l.created_at DESC LIMIT 250').bind(u.id,year,year+'-01-01',year+'-12-31').all()
+  c.env.DB.prepare('SELECT body FROM context_entries WHERE user_id=? AND workspace_id IS NULL AND title=\'Structured life map\' ORDER BY updated_at DESC LIMIT 1').bind(u.id).first<any>()
  ]);
- return c.json({year,plan:plan||null,goals:goals.results||[],areas:workspaces.results||[],reviews:reviews.results||[],progressLogs:progressLogs.results||[]});
+ return c.json({year,plan:plan||null,goals:goals.results||[],areas:workspaces.results||[],reviews:reviews.results||[],lifeMap:(()=>{try{return lifeMapEntry?.body?JSON.parse(lifeMapEntry.body):null;}catch{return null;}})()});
 });
 app.post('/api/year-planner/goals/:id/progress',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
@@ -822,6 +822,7 @@ app.post('/api/life-setup/implement',async(c)=>{
  const items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.selected):[];
  if(!source)return c.json({error:'Your source context is empty. Return to the review and add your information.'},400);
  if(!areas.length&&!items.length)return c.json({error:'Select at least one workspace or suggestion.'},400);
+ try{if(b.lifeMap&&typeof b.lifeMap==='object'){const mapBody=JSON.stringify(b.lifeMap).slice(0,50000);const oldMap=await c.env.DB.prepare("SELECT id FROM context_entries WHERE user_id=? AND workspace_id IS NULL AND title='Structured life map' LIMIT 1").bind(u.id).first<any>();if(oldMap)await c.env.DB.prepare("UPDATE context_entries SET body=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?").bind(mapBody,oldMap.id,u.id).run();else await c.env.DB.prepare("INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type) VALUES(?,?,NULL,?,?,?)").bind(crypto.randomUUID(),u.id,'Structured life map',mapBody,'life_map').run();}}catch(e:any){return c.json({error:'Could not save the structured life map: '+String(e?.message||e)},500);}
  const normalise=(v:string)=>String(v||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  const workspaceIds:Record<string,string>={},errors:string[]=[],created={workspaces:0,records:0,tasks:0,routines:0,projects:0},skipped={records:0,tasks:0,routines:0,projects:0};
  try{
