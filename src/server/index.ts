@@ -266,16 +266,19 @@ app.post('/api/daylogs',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const b=await c.req.json<any>(),entry=String(b.body||'').trim();
  if(!entry)return c.json({error:'Write or dictate what happened today.'},400);
- const [taskRows,routineRows,workspaceRows,contextRows]=await Promise.all([
-  c.env.DB.prepare("SELECT id,title,details,status,planned_date,hard_deadline,workspace_id FROM tasks WHERE user_id=? ORDER BY CASE WHEN status IN ('completed','cancelled') THEN 1 ELSE 0 END,planned_date LIMIT 240").bind(u.id).all(),
-  c.env.DB.prepare("SELECT id,title,frequency,weekdays,scheduled_time,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 80").bind(u.id).all(),
+ const [taskRows,routineRows,workspaceRows,contextRows,completionRows,routineHistoryRows]=await Promise.all([
+  c.env.DB.prepare("SELECT id,title,details,status,planned_date,hard_deadline,workspace_id FROM tasks WHERE user_id=? ORDER BY CASE WHEN status IN ('completed','cancelled') THEN 1 ELSE 0 END,planned_date LIMIT 160").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,title,description,frequency,weekdays,scheduled_time,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 60").bind(u.id).all(),
   c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
-  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 40").bind(u.id).all()
+  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 30").bind(u.id).all(),
+  c.env.DB.prepare("SELECT strftime('%w',created_at) AS weekday,COUNT(*) AS total FROM task_history WHERE user_id=? AND action='status_changed' AND new_value='completed' AND created_at>=datetime('now','-90 days') GROUP BY strftime('%w',created_at)").bind(u.id).all(),
+  c.env.DB.prepare("SELECT strftime('%w',log_date) AS weekday,COUNT(*) AS total FROM routine_logs WHERE user_id=? AND status='completed' AND log_date>=date('now','-90 days') GROUP BY strftime('%w',log_date)").bind(u.id).all()
  ]);
  let suggestions:any[]=[],analysisMode='rules',analysisSummary='Basic review created. AI analysis was not available.';
  if(c.env.AI){
   try{
-   const prompt=JSON.stringify({daylog:entry,existingTasks:taskRows.results||[],activeRoutines:routineRows.results||[],workspaces:workspaceRows.results||[],savedContext:(contextRows.results||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,900),workspaceId:x.workspace_id}))});
+   const observedWorkPatterns={windowDays:90,completedTasksByWeekday:completionRows.results||[],completedRoutinesByWeekday:routineHistoryRows.results||[]};
+   const prompt=JSON.stringify({daylog:entry,existingTasks:taskRows.results||[],activeRoutines:routineRows.results||[],workspaces:workspaceRows.results||[],savedContext:(contextRows.results||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,700),workspaceId:x.workspace_id})),observedWorkPatterns});
    const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
     {role:'system',content:[
      'You analyse a personal daily log and propose precise changes to a task system.',
@@ -284,7 +287,8 @@ app.post('/api/daylogs',async(c)=>{
      'Use update_task for progress, completion, blockers or schedule changes to an existing task. Use create_task only for a genuinely new actionable commitment. Use context_note for durable information that does not belong in a task.',
      'Never mark a task completed unless the user clearly says it is done. Words like started, tried, working on or partly finished mean in_progress or halfway. If rain, illness, missing materials or another obstacle prevents work, use waiting and propose a new date only if the user gives one. Never invent dates, deadlines, times or status.',
      'If the match is uncertain, do not attach a task ID. Ask a question in the summary or omit the suggestion. Do not create a duplicate for an existing task.',
-     'Keep the number of suggestions small and useful, maximum 15. Do not return a transcript or split every sentence into an action.'
+     'Keep the number of suggestions small and useful, maximum 15. Do not return a transcript or split every sentence into an action.',
+     'Use observedWorkPatterns only as light evidence when suggesting flexible follow-up timing. Weekday values use Sunday=0 through Saturday=6. Do not override explicit dates or infer sensitive personal traits. Sparse history is inconclusive.'
     ].join(' ')},
     {role:'user',content:prompt}
    ],temperature:0.1,max_tokens:3500,response_format:{type:'json_object'}});
