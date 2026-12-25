@@ -23,7 +23,7 @@ function parseAIJson(value:any):any {
   if(typeof node==='string'){if(node.trim())candidates.push(node.trim());return;}
   if(Array.isArray(node)){for(const item of node)visit(item,depth+1);return;}
   if(typeof node!=='object')return;
-  if(Array.isArray(node.suggestions)||Array.isArray(node.projects)||Array.isArray(node.tasks))return;
+  if(Array.isArray(node.suggestions)||Array.isArray(node.projects)||Array.isArray(node.tasks)){candidates.push(JSON.stringify(node));return;}
   const preferred=['choices','output_text','text','content','message','delta','output','response','result','generated_text','tool_calls','function','arguments'];
   for(const key of preferred)if(node[key]!==undefined&&node[key]!==null)visit(node[key],depth+1);
   const ignored=new Set(['id','object','created','model','service_tier','usage','prompt_logprobs','prompt_token_ids','prompt_text','kv_transfer_params','ec_transfer_params','metrics','finish_reason','index']);
