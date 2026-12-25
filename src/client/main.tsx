@@ -201,7 +201,7 @@ function App(){
  <div className="workspace-metrics">
   <div className="panel"><span className="eyebrow">OPEN TASKS</span><strong>{workspaceOpen.length}</strong><small>{workspaceDone} completed overall</small></div>
   <div className="panel"><span className="eyebrow">PROJECTS</span><strong>{workspaceProjects.length}</strong><small>Outcomes being worked on</small></div>
-  <div className="panel"><span className="eyebrow">ROUTINES</span><strong>{workspaceRoutines.filter(r=>r.active).length}</strong><small>Personal and workspace routines</small></div>
+  <div className="panel"><span className="eyebrow">ROUTINES</span><strong>{workspaceRoutines.filter(r=>r.active&&!r.paused_until).length}</strong><small>Active, unpaused routines</small></div>
   <div className="panel"><span className="eyebrow">KNOWLEDGE</span><strong>{contextEntries.length}</strong><small>Personal and workspace context entries</small></div>
  </div>
  <div className="overview-grid workspace-home-grid">
