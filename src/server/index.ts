@@ -396,6 +396,7 @@ app.post('/api/planning/proposals',async(c)=>{
  if(!c.env.AI)return c.json({error:'Schedule intelligence is unavailable right now. Your tasks have not changed.'},503);
  const behavior={windowDays:90,completedTasksByWeekday:completionRows.results||[],completedRoutinesByWeekday:routineHistoryRows.results||[],taskReschedulesLast30Days:Number(rescheduleRows?.total||0)};
  const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,userWeeklySummary:weeklySummary,savedLifeContext:(contextRows.results||[]).map((x:any)=>({...x,body:String(x.body||'').slice(0,650)})),existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[],observedWorkPatterns:behavior});
+ let failureStage='AI request';
  try{
   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
    {role:'system',content:[
@@ -412,7 +413,11 @@ app.post('/api/planning/proposals',async(c)=>{
    ].join(' ')},
    {role:'user',content:prompt}
   ],temperature:0.1,max_tokens:6000,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
-  const parsed=parseAIJson(result),validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
+  failureStage='AI response parsing';
+  const parsed=parseAIJson(result);
+  failureStage='Suggestion validation';
+  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||!Array.isArray(parsed.suggestions))throw new Error('The AI returned JSON, but it did not include a suggestions array.');
+  const validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
   const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,35).map((x:any)=>{
    const action=['reschedule','create_routine'].includes(x.action)?x.action:'create_task';
    const date=typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)&&x.plannedDate>=today?x.plannedDate:null;
@@ -425,8 +430,8 @@ app.post('/api/planning/proposals',async(c)=>{
   const detail=String((e as any)?.message||e||'');
   console.error('Weekly planning proposal failed:',detail);
   const quota=/quota|neurons|daily limit|rate.?limit|billing|exceeded/i.test(detail);
-  const error=quota?'The AI daily allowance may have been reached. Your tasks and routines remain unchanged. Try again after the daily allowance resets.':'The weekly planner could not process the AI response. Your tasks and routines remain unchanged. Please try again. If this continues, share the time it happened so the server error can be checked.';
-  return c.json({error},503);
+  const error=quota?'The AI daily allowance may have been reached. Your tasks and routines remain unchanged. Try again after the daily allowance resets.':`Weekly planner failed during ${failureStage}. ${detail.slice(0,600)||'No additional error details were provided.'} Your tasks and routines remain unchanged.`;
+  return c.json({error,diagnostic:{stage:failureStage,message:detail.slice(0,600)}},503);
  }
 });
 app.post('/api/planning/implement',async(c)=>{
