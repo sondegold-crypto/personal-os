@@ -516,14 +516,14 @@ app.post('/api/context/suggestions',async(c)=>{
  if(!source.trim())return c.json({error:'Save some context or add text before asking Personal OS to find routines and actions.'},400);
  const suggestions:any[]=[];
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
-  c.env.DB.prepare("SELECT id,title,status,planned_date FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":" AND workspace_id IS NULL")).bind(...(wid?[u.id,wid]:[u.id])).all(),
-  c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
-  c.env.DB.prepare("SELECT id,title,status,target_date FROM projects WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all()
+  c.env.DB.prepare("SELECT id,title,status,planned_date,hard_deadline,workspace_id FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time,workspace_id FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,status,target_date,workspace_id FROM projects WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all()
  ]);
  let analysisMode='rules',analysisSummary='Suggestions were prepared using the built-in rules engine.';
  let clarifyingQuestions:string[]=[];
- if(c.env.AI){
-  try{
+ if(!c.env.AI)return c.json({error:'AI context analysis is not available in this deployment. No sentence-based fallback will create tasks.'},503);
+ try{
    const [allWorkspaces,existingContexts]=await Promise.all([
     c.env.DB.prepare("SELECT name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
     c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? AND title<>'Life setup master context' ORDER BY updated_at DESC LIMIT 30").bind(u.id).all()
@@ -568,8 +568,7 @@ app.post('/api/context/suggestions',async(c)=>{
    const used=new Set<string>();
    for(const item of aiItems){const key=normaliseTitleForAI(item.title);if(!key||used.has(key))continue;if(item.kind==='routine'&&item.frequency==='weekly'&&!item.weekdays.length)continue;suggestions.push(item);used.add(key);}
    analysisMode='ai';analysisSummary=String(parsed.summary||'AI reviewed your context and prepared a small set of actionable proposals.');clarifyingQuestions=Array.isArray(parsed.clarifyingQuestions)?parsed.clarifyingQuestions.filter((x:any)=>typeof x==='string').slice(0,8):[];
-  }catch(error){return c.json({error:'Personal OS could not complete its context analysis. No basic sentence-to-task fallback was used. Please try again.'},503);}
- }
+ }catch(error){return c.json({error:'Personal OS could not complete its context analysis. No basic sentence-to-task fallback was used. Please try again.'},503);}
  function normaliseTitleForAI(value:string){return String(value||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();}
  const normalise=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  const words=(value:string)=>new Set(normalise(value).split(' ').filter((x:string)=>x.length>2));
@@ -595,11 +594,13 @@ app.post('/api/context/suggestions/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions:[];
  if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
  let created=0,skipped=0;
- const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
-  c.env.DB.prepare("SELECT title FROM tasks WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":" AND workspace_id IS NULL")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
+ const [existingTasks,existingRoutines,existingProjects,workspaceRows]=await Promise.all([
+  c.env.DB.prepare("SELECT title FROM tasks WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
   c.env.DB.prepare("SELECT title FROM routines WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
-  c.env.DB.prepare("SELECT title FROM projects WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all()
+  c.env.DB.prepare("SELECT title FROM projects WHERE user_id=?"+(b.workspaceId?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(b.workspaceId?[u.id,b.workspaceId]:[u.id])).all(),
+  c.env.DB.prepare('SELECT id,name FROM workspaces WHERE user_id=?').bind(u.id).all()
  ]);
+ const workspaceByName=new Map((workspaceRows.results||[]).map((x:any)=>[String(x.name||'').toLowerCase(),String(x.id)]));
  const normaliseTitle=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  for(const item of items){const title=String(item.title||'').trim();if(!title)continue;
   const itemWorkspaceId=b.workspaceId||workspaceByName.get(String(item.workspaceKey||'').toLowerCase())||null;
