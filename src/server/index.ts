@@ -566,6 +566,7 @@ app.post('/api/daylogs',async(c)=>{
     {role:'user',content:prompt}
    ],temperature:0.1,max_tokens:3500,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
    const parsed=parseAIJson(result),validIds=new Set((taskRows.results||[]).map((x:any)=>x.id)),validRoutineIds=new Set((routineRows.results||[]).map((x:any)=>x.id)),validWorkspaceIds=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
+   suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,15).map((x:any)=>{
     const action=['update_task','create_task','update_routine','create_routine','context_note'].includes(x.action)?x.action:'context_note';
     const matchedTaskId=validIds.has(x.matchedTaskId)?x.matchedTaskId:null;
     const matchedRoutineId=validRoutineIds.has(x.matchedRoutineId)?x.matchedRoutineId:null;const matchedRoutine=(routineRows.results||[]).find((r:any)=>r.id===matchedRoutineId);const routineDays=(r:any)=>{try{const v=JSON.parse(r?.weekdays||'[]');return Array.isArray(v)?v:[]}catch{return []}};const routineMonthlyRule=(r:any)=>{try{const v=JSON.parse(r?.weekdays||'{}');return typeof v.monthlyRule==='string'?v.monthlyRule:'date'}catch{return 'date'}};
@@ -581,6 +582,8 @@ app.post('/api/daylogs',async(c)=>{
     if(x.action==='create_routine')return x.title.length>=3&&!!x.frequency&&(x.frequency!=='weekly'||x.weekdays.length>0);
     return true;
    });
+    if(suggestions.length){analysisMode='ai';analysisSummary=String(parsed.summary||'Your log has been compared with existing tasks and routines.');}
+  }catch{suggestions=[];}
  }
  if(!suggestions.length){
   suggestions=entry.split(/[.!?\\n]+/).map((line:string)=>line.trim()).filter(Boolean).slice(0,12).map((line:string)=>({id:crypto.randomUUID(),action:'context_note',text:line,reason:'Saved as a reviewable note because structured task matching was unavailable.',sourceEvidence:line,confidence:'low',approved:false}));
