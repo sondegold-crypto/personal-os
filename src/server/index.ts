@@ -178,6 +178,36 @@ app.post('/api/workspaces/:id/records',async(c)=>{
 app.patch('/api/records/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>(),id=c.req.param('id');const old=await c.env.DB.prepare('SELECT id FROM workspace_records WHERE id=? AND user_id=?').bind(id,u.id).first();if(!old)return c.json({error:'Record not found.'},404);const sets:string[]=[],vals:unknown[]=[];if(b.title!==undefined){const title=String(b.title||'').trim();if(!title)return c.json({error:'Title is required.'},400);sets.push('title=?');vals.push(title);}if(b.body!==undefined){sets.push('body=?');vals.push(b.body||null);}if(b.recordType!==undefined){sets.push('record_type=?');vals.push(b.recordType);}if(!sets.length)return c.json({error:'No record changes supplied.'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,u.id);await c.env.DB.prepare('UPDATE workspace_records SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();return c.json({ok:true});});
 app.delete('/api/records/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await c.env.DB.prepare('DELETE FROM workspace_records WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});});
 
+
+/* Personal Jotter, separate from tasks, context and DayLog */
+app.get('/api/jotter',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);
+ const [sections,notes]=await Promise.all([
+  c.env.DB.prepare('SELECT s.*,w.name AS workspace_name FROM jotter_sections s LEFT JOIN workspaces w ON w.id=s.workspace_id WHERE s.user_id=? ORDER BY COALESCE(w.name,\'\'),s.name').bind(u.id).all(),
+  c.env.DB.prepare('SELECT n.*,s.name AS section_name,s.workspace_id,w.name AS workspace_name FROM jotter_notes n LEFT JOIN jotter_sections s ON s.id=n.section_id LEFT JOIN workspaces w ON w.id=s.workspace_id WHERE n.user_id=? ORDER BY n.updated_at DESC').bind(u.id).all()
+ ]);
+ return c.json({sections:sections.results||[],notes:notes.results||[]});
+});
+app.post('/api/jotter/sections',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);const b=await c.req.json<any>();const name=String(b.name||'').trim();if(!name||name.length>60)return c.json({error:'Enter a section name under 60 characters.'},400);
+ const wid=b.workspaceId||null;if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Workspace not found.'},404);
+ const existing=await c.env.DB.prepare('SELECT id FROM jotter_sections WHERE user_id=? AND name=? AND workspace_id IS ?').bind(u.id,name,wid).first<any>();if(existing)return c.json({section:{id:existing.id,name,workspace_id:wid}});
+ const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO jotter_sections(id,user_id,name,workspace_id) VALUES(?,?,?,?)').bind(id,u.id,name,wid).run();return c.json({section:{id,name,workspace_id:wid}},201);
+});
+app.post('/api/jotter/notes',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);const b=await c.req.json<any>();const title=String(b.title||'Untitled note').trim().slice(0,180)||'Untitled note';const body=String(b.body||'');let sectionId=b.sectionId||null;
+ if(sectionId&&!await c.env.DB.prepare('SELECT id FROM jotter_sections WHERE id=? AND user_id=?').bind(sectionId,u.id).first())return c.json({error:'Section not found.'},404);
+ const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO jotter_notes(id,user_id,section_id,title,body) VALUES(?,?,?,?,?)').bind(id,u.id,sectionId,title,body).run();return c.json({note:{id,section_id:sectionId,title,body}},201);
+});
+app.patch('/api/jotter/notes/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);const id=c.req.param('id'),b=await c.req.json<any>();const old=await c.env.DB.prepare('SELECT id FROM jotter_notes WHERE id=? AND user_id=?').bind(id,u.id).first();if(!old)return c.json({error:'Note not found.'},404);
+ const sets:string[]=[],values:any[]=[];if(b.title!==undefined){sets.push('title=?');values.push(String(b.title||'').trim().slice(0,180)||'Untitled note');}if(b.body!==undefined){sets.push('body=?');values.push(String(b.body||''));}if(b.sectionId!==undefined){const sectionId=b.sectionId||null;if(sectionId&&!await c.env.DB.prepare('SELECT id FROM jotter_sections WHERE id=? AND user_id=?').bind(sectionId,u.id).first())return c.json({error:'Section not found.'},404);sets.push('section_id=?');values.push(sectionId);}if(!sets.length)return c.json({error:'No changes supplied.'},400);
+ sets.push('updated_at=CURRENT_TIMESTAMP');values.push(id,u.id);await c.env.DB.prepare('UPDATE jotter_notes SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...values).run();return c.json({ok:true});
+});
+app.delete('/api/jotter/notes/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);await c.env.DB.prepare('DELETE FROM jotter_notes WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});
+});
+
 // Projects
 app.get('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM projects WHERE user_id=? AND workspace_id=? ORDER BY created_at DESC':'SELECT * FROM projects WHERE user_id=? ORDER BY created_at DESC';const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({projects:results});});
 app.post('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title)return c.json({error:'Project title is required.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status,start_date,target_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,b.description||null,b.status||'active',b.startDate||null,b.targetDate||null).run();return c.json({project:{id,title,workspace_id:b.workspaceId||null,status:b.status||'active'}},201);});
@@ -241,6 +271,13 @@ async function ensureLifePhasesSchema(db:any){
  await db.prepare("CREATE TABLE IF NOT EXISTS activity_pauses (id TEXT PRIMARY KEY,phase_id TEXT NOT NULL REFERENCES life_phases(id) ON DELETE CASCADE,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,activity_type TEXT NOT NULL,activity_id TEXT NOT NULL,activity_title TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '',pause_until TEXT NOT NULL,resumed_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS activity_pauses_lookup_idx ON activity_pauses(user_id,activity_type,activity_id,pause_until,resumed_at)").run();
 }
+
+async function ensureJotterSchema(db:any){
+ await db.prepare("CREATE TABLE IF NOT EXISTS jotter_sections (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,name TEXT NOT NULL,workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,name,workspace_id))").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS jotter_notes (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,section_id TEXT REFERENCES jotter_sections(id) ON DELETE SET NULL,title TEXT NOT NULL DEFAULT 'Untitled note',body TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS jotter_notes_user_updated_idx ON jotter_notes(user_id,updated_at DESC)").run();
+}
+
 async function ensureYearPlannerSchema(db:any){
  const info=await db.prepare('PRAGMA table_info(goals)').all();
  const columns=new Set((info.results||[]).map((x:any)=>String(x.name)));
