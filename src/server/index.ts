@@ -1165,15 +1165,16 @@ async function ensurePushSchema(db:D1Binding){
 }
 function pushBytesToBase64Url(bytes:Uint8Array){let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);return btoa(binary).replaceAll('=','').replaceAll('+','-').replaceAll('/','_');}
 function pushBase64UrlToBytes(value:string){const base=value.replace(/-/g,'+').replace(/_/g,'/');const padded=base+'='.repeat((4-base.length%4)%4);const binary=atob(padded);return Uint8Array.from(binary,(char)=>char.charCodeAt(0));}
+function pushArrayBuffer(bytes:Uint8Array):ArrayBuffer{return new Uint8Array(bytes).buffer as ArrayBuffer;}
 function pushConcat(...parts:Uint8Array[]){const length=parts.reduce((n,p)=>n+p.length,0),out=new Uint8Array(length);let offset=0;for(const part of parts){out.set(part,offset);offset+=part.length;}return out;}
-async function pushHmac(keyBytes:Uint8Array,data:Uint8Array){const key=await crypto.subtle.importKey('raw',keyBytes,{name:'HMAC',hash:'SHA-256'},false,['sign']);return new Uint8Array(await crypto.subtle.sign('HMAC',key,data));}
+async function pushHmac(keyBytes:Uint8Array,data:Uint8Array){const key=await crypto.subtle.importKey('raw',pushArrayBuffer(keyBytes),{name:'HMAC',hash:'SHA-256'},false,['sign']);return new Uint8Array(await crypto.subtle.sign('HMAC',key,pushArrayBuffer(data)));}
 async function pushHkdfExtract(salt:Uint8Array,ikm:Uint8Array){return pushHmac(salt,ikm);}
 async function pushHkdfExpand(prk:Uint8Array,info:Uint8Array,length:number){let previous=new Uint8Array(0),output=new Uint8Array(0);for(let counter=1;output.length<length;counter++){previous=await pushHmac(prk,pushConcat(previous,info,new Uint8Array([counter])));output=pushConcat(output,previous);}return output.slice(0,length);}
 async function getPushVapidKeys(db:D1Binding){await ensurePushSchema(db);let row=await db.prepare('SELECT * FROM push_vapid_keys WHERE id=1').first<any>();if(row)return row;const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']) as CryptoKeyPair;const publicJwk=await crypto.subtle.exportKey('jwk',pair.publicKey),privateJwk=await crypto.subtle.exportKey('jwk',pair.privateKey);const publicKey=pushBytesToBase64Url(pushConcat(new Uint8Array([4]),pushBase64UrlToBytes(publicJwk.x||''),pushBase64UrlToBytes(publicJwk.y||'')));await db.prepare('INSERT OR IGNORE INTO push_vapid_keys(id,public_key,private_jwk) VALUES(1,?,?)').bind(publicKey,JSON.stringify(privateJwk)).run();row=await db.prepare('SELECT * FROM push_vapid_keys WHERE id=1').first<any>();return row;}
-async function createVapidToken(endpoint:string,keys:any){const audience=new URL(endpoint).origin,header=pushBytesToBase64Url(new TextEncoder().encode(JSON.stringify({typ:'JWT',alg:'ES256'}))),claims=pushBytesToBase64Url(new TextEncoder().encode(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+43200,sub:'https://personal-os.sondegold.workers.dev'}))),unsigned=header+'.'+claims,privateKey=await crypto.subtle.importKey('jwk',JSON.parse(keys.private_jwk),{name:'ECDSA',namedCurve:'P-256'},false,['sign']),signature=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,new TextEncoder().encode(unsigned)));return unsigned+'.'+pushBytesToBase64Url(signature);}
+async function createVapidToken(endpoint:string,keys:any){const audience=new URL(endpoint).origin,header=pushBytesToBase64Url(new TextEncoder().encode(JSON.stringify({typ:'JWT',alg:'ES256'}))),claims=pushBytesToBase64Url(new TextEncoder().encode(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+43200,sub:'https://personal-os.sondegold.workers.dev'}))),unsigned=header+'.'+claims,privateKey=await crypto.subtle.importKey('jwk',JSON.parse(keys.private_jwk),{name:'ECDSA',namedCurve:'P-256'},false,['sign']),signature=new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,pushArrayBuffer(new TextEncoder().encode(unsigned))));return unsigned+'.'+pushBytesToBase64Url(signature);}
 async function encryptWebPushPayload(subscription:any,payload:any){
  const encoder=new TextEncoder(),userPublic=pushBase64UrlToBytes(subscription.p256dh),authSecret=pushBase64UrlToBytes(subscription.auth);
- const userKey=await crypto.subtle.importKey('raw',userPublic,{name:'ECDH',namedCurve:'P-256'},false,[]);
+ const userKey=await crypto.subtle.importKey('raw',pushArrayBuffer(userPublic),{name:'ECDH',namedCurve:'P-256'},false,[]);
  const serverPair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']) as CryptoKeyPair;
  const serverPublic=new Uint8Array(await crypto.subtle.exportKey('raw',serverPair.publicKey));
  const shared=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:userKey},serverPair.privateKey,256));
@@ -1183,9 +1184,9 @@ async function encryptWebPushPayload(subscription:any,payload:any){
  const cekInfo=pushConcat(encoder.encode('Content-Encoding: aes128gcm'),new Uint8Array([0]));
  const nonceInfo=pushConcat(encoder.encode('Content-Encoding: nonce'),new Uint8Array([0]));
  const cek=await pushHkdfExpand(prk,cekInfo,16),nonce=await pushHkdfExpand(prk,nonceInfo,12);
- const aesKey=await crypto.subtle.importKey('raw',cek,{name:'AES-GCM'},false,['encrypt']);
+ const aesKey=await crypto.subtle.importKey('raw',pushArrayBuffer(cek),{name:'AES-GCM'},false,['encrypt']);
  const plain=pushConcat(encoder.encode(JSON.stringify(payload)),new Uint8Array([2]));
- const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce},aesKey,plain));
+ const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:pushArrayBuffer(nonce)},aesKey,pushArrayBuffer(plain)));
  const header=pushConcat(salt,new Uint8Array([0,0,16,0,serverPublic.length]),serverPublic);
  return pushConcat(header,cipher);
 }
