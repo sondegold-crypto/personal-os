@@ -300,7 +300,7 @@ app.post('/api/daylogs',async(c)=>{
  if(!entry)return c.json({error:'Write or dictate what happened today.'},400);
  const [taskRows,routineRows,workspaceRows,contextRows,completionRows,routineHistoryRows]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,details,status,planned_date,hard_deadline,workspace_id FROM tasks WHERE user_id=? ORDER BY CASE WHEN status IN ('completed','cancelled') THEN 1 ELSE 0 END,planned_date LIMIT 160").bind(u.id).all(),
-  c.env.DB.prepare("SELECT id,title,description,frequency,weekdays,scheduled_time,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 60").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,title,description,frequency,weekdays,scheduled_time,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 40").bind(u.id).all(),
   c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
   c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 30").bind(u.id).all(),
   c.env.DB.prepare("SELECT strftime('%w',created_at) AS weekday,COUNT(*) AS total FROM task_history WHERE user_id=? AND action='status_changed' AND new_value='completed' AND created_at>=datetime('now','-90 days') GROUP BY strftime('%w',created_at)").bind(u.id).all(),
@@ -384,10 +384,10 @@ app.post('/api/planning/proposals',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const body=await c.req.json<any>().catch(()=>({})),weeklySummary=String(body.weeklySummary||'').trim().slice(0,12000);
  const [taskRows,routineRows,workspaceRows,contextRows,completionRows,routineHistoryRows,rescheduleRows]=await Promise.all([
-  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 120").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 70").bind(u.id).all(),
   c.env.DB.prepare("SELECT title,description,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 60").bind(u.id).all(),
   c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
-  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 40").bind(u.id).all(),
+  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 25").bind(u.id).all(),
   c.env.DB.prepare("SELECT strftime('%w',created_at) AS weekday,COUNT(*) AS total FROM task_history WHERE user_id=? AND action='status_changed' AND new_value='completed' AND created_at>=datetime('now','-90 days') GROUP BY strftime('%w',created_at)").bind(u.id).all(),
   c.env.DB.prepare("SELECT strftime('%w',log_date) AS weekday,COUNT(*) AS total FROM routine_logs WHERE user_id=? AND status='completed' AND log_date>=date('now','-90 days') GROUP BY strftime('%w',log_date)").bind(u.id).all(),
   c.env.DB.prepare("SELECT COUNT(*) AS total FROM task_history WHERE user_id=? AND action='rescheduled' AND created_at>=datetime('now','-30 days')").bind(u.id).first<any>()
@@ -395,7 +395,7 @@ app.post('/api/planning/proposals',async(c)=>{
  const now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),part=(k:string)=>parts.find(x=>x.type===k)?.value||'',today=part('year')+'-'+part('month')+'-'+part('day');
  if(!c.env.AI)return c.json({error:'Schedule intelligence is unavailable right now. Your tasks have not changed.'},503);
  const behavior={windowDays:90,completedTasksByWeekday:completionRows.results||[],completedRoutinesByWeekday:routineHistoryRows.results||[],taskReschedulesLast30Days:Number(rescheduleRows?.total||0)};
- const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,userWeeklySummary:weeklySummary,savedLifeContext:(contextRows.results||[]).map((x:any)=>({...x,body:String(x.body||'').slice(0,900)})),existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[],observedWorkPatterns:behavior});
+ const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,userWeeklySummary:weeklySummary,savedLifeContext:(contextRows.results||[]).map((x:any)=>({...x,body:String(x.body||'').slice(0,650)})),existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[],observedWorkPatterns:behavior});
  try{
   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
    {role:'system',content:[
@@ -411,7 +411,7 @@ app.post('/api/planning/proposals',async(c)=>{
     'Use observedWorkPatterns as limited evidence about the user\'s actual habits. Weekday values in the data use JavaScript-style Sunday=0 through Saturday=6. Prefer days on which the user has consistently completed work when choosing flexible study or work blocks, but never override fixed commitments or deadlines. Treat sparse data as inconclusive. Do not infer personality, health, motivation or sensitive traits. Explain any schedule adjustment based on observed patterns.'
    ].join(' ')},
    {role:'user',content:prompt}
-  ],temperature:0.1,max_tokens:4500,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
+  ],temperature:0.1,max_tokens:6000,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
   const parsed=parseAIJson(result),validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
   const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,35).map((x:any)=>{
    const action=['reschedule','create_routine'].includes(x.action)?x.action:'create_task';
@@ -421,7 +421,13 @@ app.post('/api/planning/proposals',async(c)=>{
    return {id:crypto.randomUUID(),action,title:String(x.title||'').trim().slice(0,180),description:String(x.description||'').slice(0,500),taskId:action==='reschedule'?taskId:null,plannedDate:date,startTime:typeof x.startTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime)?x.startTime:null,endTime:typeof x.endTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime)?x.endTime:null,scheduledTime:typeof x.scheduledTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,frequency:['daily','weekly','monthly'].includes(x.frequency)?x.frequency:'weekly',weekdays:Array.isArray(x.weekdays)?x.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[],monthlyRule:typeof x.monthlyRule==='string'&&/^(date|first:[0-6]|second:[0-6]|third:[0-6]|fourth:[0-6]|last:[0-6])$/.test(x.monthlyRule)?x.monthlyRule:'date',priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId,relatedTaskId,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,240),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:true};
   }).filter((x:any)=>x.title&&(x.action==='create_routine'?x.frequency!=='weekly'||x.weekdays.length>0:!!x.plannedDate)&&(x.action!=='reschedule'||!!x.taskId)&&(x.action!=='create_task'||x.title.length>=3));
   return c.json({analysisMode:'ai',summary:String(parsed.summary||'Review these weekly plan suggestions.'),suggestions});
- }catch(e){return c.json({error:'I could not create a reliable weekly plan. Your existing tasks and routines remain unchanged. Try again shortly.'},503);}
+ }catch(e){
+  const detail=String((e as any)?.message||e||'');
+  console.error('Weekly planning proposal failed:',detail);
+  const quota=/quota|neurons|daily limit|rate.?limit|billing|exceeded/i.test(detail);
+  const error=quota?'The AI daily allowance may have been reached. Your tasks and routines remain unchanged. Try again after the daily allowance resets.':'The weekly planner could not process the AI response. Your tasks and routines remain unchanged. Please try again. If this continues, share the time it happened so the server error can be checked.';
+  return c.json({error},503);
+ }
 });
 app.post('/api/planning/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
