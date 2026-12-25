@@ -349,15 +349,19 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
 app.post('/api/planning/proposals',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const body=await c.req.json<any>().catch(()=>({})),weeklySummary=String(body.weeklySummary||'').trim().slice(0,12000);
- const [taskRows,routineRows,workspaceRows,contextRows]=await Promise.all([
-  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 220").bind(u.id).all(),
-  c.env.DB.prepare("SELECT title,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 100").bind(u.id).all(),
+ const [taskRows,routineRows,workspaceRows,contextRows,completionRows,routineHistoryRows,rescheduleRows]=await Promise.all([
+  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 120").bind(u.id).all(),
+  c.env.DB.prepare("SELECT title,description,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 60").bind(u.id).all(),
   c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
-  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 80").bind(u.id).all()
+  c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 40").bind(u.id).all(),
+  c.env.DB.prepare("SELECT strftime('%w',created_at) AS weekday,COUNT(*) AS total FROM task_history WHERE user_id=? AND action='status_changed' AND new_value='completed' AND created_at>=datetime('now','-90 days') GROUP BY strftime('%w',created_at)").bind(u.id).all(),
+  c.env.DB.prepare("SELECT strftime('%w',log_date) AS weekday,COUNT(*) AS total FROM routine_logs WHERE user_id=? AND status='completed' AND log_date>=date('now','-90 days') GROUP BY strftime('%w',log_date)").bind(u.id).all(),
+  c.env.DB.prepare("SELECT COUNT(*) AS total FROM task_history WHERE user_id=? AND action='rescheduled' AND created_at>=datetime('now','-30 days')").bind(u.id).first<any>()
  ]);
  const now=new Date(),parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now),part=(k:string)=>parts.find(x=>x.type===k)?.value||'',today=part('year')+'-'+part('month')+'-'+part('day');
  if(!c.env.AI)return c.json({error:'Schedule intelligence is unavailable right now. Your tasks have not changed.'},503);
- const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,userWeeklySummary:weeklySummary,savedLifeContext:contextRows.results||[],existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[]});
+ const behavior={windowDays:90,completedTasksByWeekday:completionRows.results||[],completedRoutinesByWeekday:routineHistoryRows.results||[],taskReschedulesLast30Days:Number(rescheduleRows?.total||0)};
+ const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,userWeeklySummary:weeklySummary,savedLifeContext:(contextRows.results||[]).map((x:any)=>({...x,body:String(x.body||'').slice(0,900)})),existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[],observedWorkPatterns:behavior});
  try{
   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
    {role:'system',content:[
@@ -369,10 +373,11 @@ app.post('/api/planning/proposals',async(c)=>{
     'Convert one-off actions into dated tasks. Convert clearly repeated activities into recurring routine suggestions. Do not create routines for one-off tasks.',
     'If a weekday or frequency is unclear, explain what is missing in summary instead of inventing it.',
     'Plan the next seven days from today using Africa/Lagos. Respect existing scheduled tasks and routines as unavailable blocks. Do not move fixed commitments or tasks with hard deadlines unless the user explicitly asks. Leave realistic breaks.',
-    'Prioritise deadlines and urgent work. Avoid duplicates against existing tasks and routines. Do not invent deadlines, owners, times or recurrence days. Return up to 35 suggestions. Use only supplied task and workspace IDs.'
+    'Prioritise deadlines and urgent work. Avoid duplicates against existing tasks and routines. Do not invent deadlines, owners, times or recurrence days. Return up to 25 suggestions. Use only supplied task and workspace IDs.',
+    'Use observedWorkPatterns as limited evidence about the user\'s actual habits. Weekday values in the data use JavaScript-style Sunday=0 through Saturday=6. Prefer days on which the user has consistently completed work when choosing flexible study or work blocks, but never override fixed commitments or deadlines. Treat sparse data as inconclusive. Do not infer personality, health, motivation or sensitive traits. Explain any schedule adjustment based on observed patterns.'
    ].join(' ')},
    {role:'user',content:prompt}
-  ],temperature:0.1,max_tokens:6000,response_format:{type:'json_object'}});
+  ],temperature:0.1,max_tokens:4500,response_format:{type:'json_object'}});
   const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
   const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('No structured response');
   const parsed=JSON.parse(match[0]),validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
