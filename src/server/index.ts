@@ -897,7 +897,7 @@ app.post('/api/voice/transcribe',async(c)=>{
   });
   const text=String(result?.text||'').trim();
   if(!text)return c.json({error:'No clear speech was detected. Try again in a quieter place and speak close to the microphone.'},422);
-  return c.json({text,wordCount:Number(result?.word_count||text.split(/\\s+/).length)});
+  return c.json({text,wordCount:Number(result?.word_count||text.split(/\s+/).length)});
  }catch(error:any){
   const message=String(error?.message||'');
   return c.json({error:message.includes('limit')||message.includes('quota')?'The free daily voice transcription allowance has been reached. Try again after the daily reset.':'Voice transcription failed. Please try again.'},503);
