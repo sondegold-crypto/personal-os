@@ -570,12 +570,12 @@ app.post('/api/context/suggestions',async(c)=>{
     if(value&&typeof value==='object'&&!Array.isArray(value)&&Array.isArray(value.suggestions))return value;
     const candidates=collectModelText(value);
     for(const candidate of candidates){
-     const cleaned=candidate.replace(/^\`\`\`(?:json)?\\s*/i,'').replace(/\\s*\`\`\`$/,'').trim();
+     const cleaned=candidate.replace(/^\`\`\`(?:json)?\s*/i,'').replace(/\s*\`\`\`$/,'').trim();
      const start=cleaned.indexOf('{');if(start<0)continue;
      let depth=0,inString=false,escaped=false,end=-1;
      for(let i=start;i<cleaned.length;i++){
       const ch=cleaned[i];
-      if(inString){if(escaped)escaped=false;else if(ch==='\\\\')escaped=true;else if(ch==='"')inString=false;continue;}
+      if(inString){if(escaped)escaped=false;else if(ch==='\\')escaped=true;else if(ch==='"')inString=false;continue;}
       if(ch==='"'){inString=true;continue;}
       if(ch==='{')depth++;else if(ch==='}'&&--depth===0){end=i;break;}
      }
