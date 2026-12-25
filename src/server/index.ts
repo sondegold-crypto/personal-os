@@ -514,86 +514,7 @@ app.post('/api/context/suggestions',async(c)=>{
   :c.env.DB.prepare("SELECT title,body FROM context_entries WHERE user_id=? AND workspace_id IS NULL ORDER BY updated_at DESC").bind(u.id).all());
  const source=[...stored.map((x:any)=>[String(x.title||''),String(x.body||'')].filter(Boolean).join(': ')),input].filter(Boolean).join('\n\n');
  if(!source.trim())return c.json({error:'Save some context or add text before asking Personal OS to find routines and actions.'},400);
- const lines=source.split(/[\n.!?;]+/).map((x:string)=>x.trim()).filter((x:string)=>x.length>8);
- const suggestions:any[]=[];const seen=new Set<string>();
- const weekdayMap:any={monday:0,tuesday:1,wednesday:2,thursday:3,friday:4,saturday:5,sunday:6,mon:0,tue:1,wed:2,thu:3,fri:4,sat:5,sun:6};
- for(const line of lines){
-  const lower=line.toLowerCase();
-  const isRoutine=/\b(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|twice a week|twice weekly|three times a week|monthly|every month|weekdays|every weekday|on weekdays|every other day|every \d+ days|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)|routine|regularly)\b/.test(lower);
-  const isProject=/\b(long.term goal|goal|aim to|work towards|build|launch|develop|establish|complete a project)\b/.test(lower);
-  const isAction=/\b(need to|must|should|plan to|planned to|remember to|follow up|prepare|submit|finish|complete|attend|call|send|write|create|review|study|practise|practice|register|pay|buy|book|deliver|meet)\b/.test(lower);
-  if(!isRoutine&&!isProject&&!isAction)continue;
-  let kind=isRoutine?'routine':isProject?'project':'task';
-  let frequency='daily',intervalValue=1,weekdays:number[]=[];
-  if(/monthly|every month/.test(lower))frequency='monthly';
-  else if(/weekly|every week|twice a week|twice weekly|three times a week|weekdays|every weekday|on weekdays|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on (mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays)/.test(lower))frequency='weekly';
-  if(/every other day/.test(lower)){frequency='custom';intervalValue=2;}
-  const everyDays=lower.match(/every (\d+) days?/);if(everyDays){frequency='custom';intervalValue=Math.max(1,Number(everyDays[1])||1);}
-  if(/weekdays|every weekday|on weekdays/.test(lower))weekdays=[0,1,2,3,4];
-  else if(/every evening|each evening/.test(lower))frequency='daily';
-  else if(/every day|daily|each day|every morning|each morning/.test(lower))frequency='daily';
-  const dayMatches=lower.match(/monday|tuesday|wednesday|thursday|friday|saturday|sunday|\bmon\b|\btue\b|\bwed\b|\bthu\b|\bfri\b|\bsat\b|\bsun\b/g)||[];
-  if(!weekdays.length)weekdays=[...new Set(dayMatches.map((d:string)=>weekdayMap[d]))];
-  if(/twice a week|twice weekly|three times a week/.test(lower))intervalValue=1;
-  const timeMatch=lower.match(/\b(?:at\s*)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/);
-  let scheduledTime:string|null=null;
-  if(timeMatch){let h=Number(timeMatch[1])%12;if(timeMatch[3]==='pm')h+=12;scheduledTime=String(h).padStart(2,'0')+':'+String(timeMatch[2]||'00').padStart(2,'0');}
-  const durationMatch=lower.match(/\b(\d{1,3})\s*(minutes?|mins?|hours?|hrs?)\b/);
-  const durationMinutes=durationMatch?Number(durationMatch[1])*(/hour|hr/.test(durationMatch[2])?60:1):null;
-  const today=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Lagos'}));today.setHours(0,0,0,0);
-  const iso=(d:Date)=>{const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return y+'-'+m+'-'+day;};
-  let plannedDate:string|null=null;
-  if(/\btoday\b/.test(lower))plannedDate=iso(today);
-  else if(/\btomorrow\b/.test(lower)){const d=new Date(today);d.setDate(d.getDate()+1);plannedDate=iso(d);}
-  else if(/\bnext week\b/.test(lower)){const d=new Date(today);d.setDate(d.getDate()+7);plannedDate=iso(d);}
-  else {const dateMatch=lower.match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?\b/);if(dateMatch){const a=Number(dateMatch[1]),b=Number(dateMatch[2]),year=dateMatch[3]?Number(dateMatch[3].length===2?'20'+dateMatch[3]:dateMatch[3]):today.getFullYear();const d=new Date(year,a-1,b);if(d.getFullYear()===year&&d.getMonth()===a-1&&d.getDate()===b)plannedDate=iso(d);}}
-  const priority=/\b(urgent|immediately|asap|critical)\b/.test(lower)?'urgent':/\b(high priority|important)\b/.test(lower)?'high':'medium';
-  let title=line.replace(/^\s*(i want to|i need to|i should|i must|i plan to|my goal is to|my routine is to)\s*/i,'').trim();
-  title=title.replace(/\s+(daily|every day|each day|every morning|each morning|every evening|each evening|weekly|every week|monthly|every month|regularly|twice a week|twice weekly|three times a week|weekdays|every weekday|on weekdays|every other day|every \d+ days|every (monday|tuesday|wednesday|thursday|friday|saturday|sunday).*)$/i,'').trim();
-  if(title.length<4)title=line;
-  const key=kind+':'+title.toLowerCase();if(seen.has(key))continue;seen.add(key);
-  suggestions.push({id:crypto.randomUUID(),title:title.slice(0,180),kind,selected:true,description:line,frequency,intervalValue,weekdays,scheduledTime,durationMinutes,plannedDate,priority});
-  if(suggestions.length>=30)break;
- }
- const addStructured=(title:string,description:string,weekdays:number[],scheduledTime:string|null,durationMinutes:number|null)=>{
-  const key='routine:'+title.toLowerCase();if(seen.has(key))return;seen.add(key);
-  suggestions.push({id:crypto.randomUUID(),title,kind:'routine',selected:true,description,frequency:'weekly',intervalValue:1,weekdays,scheduledTime,durationMinutes,plannedDate:null,priority:'medium',engineRule:true});
- };
- if(/rhema/i.test(source)){
-  const prepLine=lines.find((x:string)=>/media content.*at least two days before each service/i.test(x));
-  if(prepLine)addStructured('Prepare media content for Rhema services',prepLine,[1,4,6],null,null);
-  const midweekLine=lines.find((x:string)=>/midweek content.*4\s*pm.*service day/i.test(x));
-  if(midweekLine)addStructured('Publish Rhema midweek service content',midweekLine,[1,3],'16:00',null);
-  const sundayLine=lines.find((x:string)=>/sunday content.*saturday/i.test(x));
-  if(sundayLine)addStructured('Finalise Rhema Sunday service content',sundayLine,[5],null,null);
-  const meetingLine=lines.find((x:string)=>/media unit meets on saturday from 4\s*[-–to]+\s*7\s*pm/i.test(x));
-  if(meetingLine)addStructured('Attend Rhema Media Unit meeting',meetingLine,[5],'16:00',180);
- }
- if(/tedx/i.test(source)){
-  const checkinLine=lines.find((x:string)=>/at least three times (?:a|per) week|three times weekly/i.test(x));
-  if(checkinLine)addStructured('Check in with TEDxFUTA representatives',checkinLine,[0,2,5],null,null);
- }
- const weekdayNames:any={monday:1,tuesday:2,wednesday:3,thursday:4,friday:5,saturday:6,sunday:0};
- const toIso=(d:Date)=>{const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');return y+'-'+m+'-'+day;};
- for(const line of lines){
-  const dueMatch=line.toLowerCase().match(/\b(?:due|deadline|submit by|deliver by|send by)\s+(?:on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
-  if(!dueMatch||!/\b(report|assignment|proposal|document|application|content|design|presentation|project|delivery|order|form|work|submission|post|video|calendar)\b/i.test(line))continue;
-  const subject=line.replace(/\b(?:is\s+)?(?:due|deadline|submit by|deliver by|send by)\s+(?:on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b.*$/i,'').replace(/^(?:i have|i need to|i must|the|a|an)\s+/i,'').trim();
-  const deliverable=subject.length>3?subject.slice(0,90):'the deliverable';
-  const now=new Date(new Date().toLocaleString('en-US',{timeZone:'Africa/Lagos'}));now.setHours(0,0,0,0);
-  const delta=(weekdayNames[dueMatch[1]]-now.getDay()+7)%7||7;
-  const due=new Date(now);due.setDate(due.getDate()+delta);
-  const review=new Date(due);review.setDate(review.getDate()-1);
-  const prepare=new Date(due);prepare.setDate(prepare.getDate()-2);
-  const chain=[
-   {title:'Prepare '+deliverable,plannedDate:toIso(prepare),description:'Preparation step, based on this stated deadline: '+line,priority:'high',engineRule:true},
-   {title:'Review '+deliverable,plannedDate:toIso(review),description:'Final review one day before the stated deadline: '+line,priority:'high',engineRule:true},
-   {title:'Submit '+deliverable,plannedDate:toIso(due),hardDeadline:toIso(due),description:'Deadline day action, based on this stated deadline: '+line,priority:'urgent',engineRule:true}
-  ];
-  for(const step of chain){const key='task:'+step.title.toLowerCase();if(seen.has(key))continue;seen.add(key);suggestions.push({id:crypto.randomUUID(),...step,kind:'task',selected:true,frequency:'daily',intervalValue:1,weekdays:[],scheduledTime:null,durationMinutes:null});}
- }
- const structuredRoutineDescriptions=new Set(suggestions.filter((x:any)=>x.kind==='routine'&&x.description).map((x:any)=>String(x.description)));
- for(let i=suggestions.length-1;i>=0;i--){if(suggestions[i].kind==='task'&&structuredRoutineDescriptions.has(String(suggestions[i].description||'')))suggestions.splice(i,1);}
+ const suggestions:any[]=[];
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,status,planned_date FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":" AND workspace_id IS NULL")).bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
@@ -618,7 +539,8 @@ app.post('/api/context/suggestions',async(c)=>{
     'You are the planning and context-intelligence engine inside a personal productivity system. Your job is to build a coherent operating plan from the whole source, not extract isolated keywords.',
     'Read all sections together and identify the person\'s life areas, roles, people they coordinate, recurring commitments, deliverables, projects, goals, deadlines, preparation lead times, dependencies, fixed events and time constraints.',
     'First understand the relationship between each role, responsibility, event and deliverable. Group related actions under the same project or workspace. Do not treat every sentence or every role description as a separate task.',
-    'Turn responsibilities into clear actions only when there is a useful next step. Keep background information, achievements, preferences and completed work as context rather than creating tasks.',
+    'Do not convert sentences, paragraphs or each bullet into tasks. First infer the operating system: identify ongoing responsibilities, recurring outputs, projects, fixed events, constraints and goals. Create only the smallest useful set of actionable items that helps manage those responsibilities. A responsibility is not automatically a task. Background, explanations, examples, preferences, achievements and completed work remain context.',
+    'Task titles must be short action labels, not copied sentences or first-person statements. Start with a clear verb and preserve the real object or named subject. Keep recurrence words such as daily, weekly and every Saturday in frequency and schedule fields, not in the title. Example: source text "I want to post my home electronics business daily" becomes a routine titled "Post home electronics business", frequency daily. Never title it "I want to post my electronics business daily" or the vague "Post business". Do not invent the word home if it is absent from the source.',
     'Build a preparation sequence for a stated deliverable when the source gives a deadline or a clear lead-time requirement. Use distinct preparation, review and delivery tasks where useful. Never invent a deadline. If the deadline is known but the preparation date is not, propose a reasonable editable preparation date and explain that it is a suggested lead time, not a stated commitment.',
     'Respect time constraints. Do not schedule study or work inside stated classes, church, meetings, sleep or other fixed commitments. If the source does not provide enough schedule detail, leave the time null and ask a concise clarifying question.',
     'Create routines only for clearly recurring activities. If recurrence is clear but weekdays are not, do not fabricate weekdays. Ask a clarifying question and omit the routine until the user confirms its schedule.',
@@ -628,7 +550,7 @@ app.post('/api/context/suggestions',async(c)=>{
     'For each proposal include exact source evidence, a concise reason, confidence and any assumption. Keep dates YYYY-MM-DD in Africa/Lagos time. Weekdays use Monday=0 through Sunday=6.',
     'Return only valid JSON, no markdown and no explanation outside JSON.',
     'Return this shape: {"summary":"short summary of the interpreted life system","clarifyingQuestions":["one focused question at a time where possible"],"suggestions":[{"title":"...","kind":"task|routine|project","description":"...","sourceEvidence":"short exact quote from source","reason":"why this belongs in the plan, including any assumption","confidence":"high|medium|low","workspaceKey":"...","priority":"low|medium|high|urgent","plannedDate":null,"hardDeadline":null,"frequency":null,"intervalValue":1,"weekdays":[],"scheduledTime":null,"durationMinutes":null}]}',
-    'Limit suggestions to the 40 most useful, actionable items. Prefer fewer accurate proposals over many weak ones. Do not generate generic tasks such as manage my life, stay organised or keep improving.'
+    'Limit suggestions to the 25 most useful, actionable items across the entire context, not per paragraph. Prefer one well-designed routine for a repeated responsibility instead of separate tasks for every mention. Merge repeated descriptions of the same responsibility. A task needs a concrete next action or stated deliverable. A project needs a meaningful outcome with multiple steps. A routine needs an explicitly recurring activity. If the source does not establish a useful action or schedule, keep it as context and ask a question instead. Do not generate generic tasks such as manage my life, stay organised or keep improving.'
    ].join(' ');
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
    const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:systemPrompt},{role:'user',content:prompt}],temperature:0.1,max_tokens:6500,response_format:{type:'json_object'}});
@@ -636,21 +558,17 @@ app.post('/api/context/suggestions',async(c)=>{
    const jsonMatch=raw.match(/\{[\s\S]*\}/);
    if(!jsonMatch)throw new Error('The model did not return structured JSON.');
    const parsed=JSON.parse(jsonMatch[0]);
-   const allowedWorkspaces=new Set(['Academics','TEDxFUTA','Rhema Media','Wonders Foundation','Business','Ilé Ìtùnù','Personal Development']);
+   const allowedWorkspaces=new Set((allWorkspaces.results||[]).map((x:any)=>String(x.name||'')));
    const aiItems=Array.isArray(parsed.suggestions)?parsed.suggestions.slice(0,40).map((x:any)=>{
     const kind=['task','routine','project'].includes(x.kind)?x.kind:'task';
     const date=(v:any)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:null;
     const weekdays=Array.isArray(x.weekdays)?[...new Set(x.weekdays.map(Number).filter((d:number)=>Number.isInteger(d)&&d>=0&&d<=6))]:[];
     return {id:crypto.randomUUID(),title:String(x.title||'').trim().slice(0,180),kind,selected:true,description:String(x.sourceEvidence||x.description||'').slice(0,1200),reason:String(x.reason||'').slice(0,500),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',workspaceKey:allowedWorkspaces.has(x.workspaceKey)?x.workspaceKey:'',priority:['low','medium','high','urgent'].includes(x.priority)?x.priority:'medium',plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),frequency:['daily','weekly','monthly','custom'].includes(x.frequency)?x.frequency:null,intervalValue:Math.max(1,Number(x.intervalValue)||1),weekdays,scheduledTime:typeof x.scheduledTime==='string'&&/^\d{2}:\d{2}$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number(x.durationMinutes)>0?Math.min(1440,Number(x.durationMinutes)):null};
    }).filter((x:any)=>x.title.length>=3&&(x.kind!=='routine'||(!!x.frequency&&(x.frequency!=='weekly'||x.weekdays.length>0)))):[];
-   if(aiItems.length){
-    const deterministicRules=suggestions.filter((x:any)=>x.engineRule);
-    suggestions.splice(0,suggestions.length,...deterministicRules);
-    const used=new Set(suggestions.map((x:any)=>normaliseTitleForAI(x.title)));
-    for(const item of aiItems){const key=normaliseTitleForAI(item.title);if(!key||used.has(key))continue;if(item.kind==='routine'&&item.frequency==='weekly'&&!item.weekdays.length)continue;suggestions.push(item);used.add(key);}
-    analysisMode='ai';analysisSummary=String(parsed.summary||'AI reviewed your context and prepared editable suggestions.');clarifyingQuestions=Array.isArray(parsed.clarifyingQuestions)?parsed.clarifyingQuestions.filter((x:any)=>typeof x==='string').slice(0,8):[];
-   }
-  }catch(error){analysisMode='rules';analysisSummary='AI analysis was unavailable, so the built-in rules prepared a basic review instead.';}
+   const used=new Set<string>();
+   for(const item of aiItems){const key=normaliseTitleForAI(item.title);if(!key||used.has(key))continue;if(item.kind==='routine'&&item.frequency==='weekly'&&!item.weekdays.length)continue;suggestions.push(item);used.add(key);}
+   analysisMode='ai';analysisSummary=String(parsed.summary||'AI reviewed your context and prepared a small set of actionable proposals.');clarifyingQuestions=Array.isArray(parsed.clarifyingQuestions)?parsed.clarifyingQuestions.filter((x:any)=>typeof x==='string').slice(0,8):[];
+  }catch(error){return c.json({error:'Personal OS could not complete its context analysis. No basic sentence-to-task fallback was used. Please try again.'},503);}
  }
  function normaliseTitleForAI(value:string){return String(value||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();}
  const normalise=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
@@ -684,6 +602,7 @@ app.post('/api/context/suggestions/implement',async(c)=>{
  ]);
  const normaliseTitle=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
  for(const item of items){const title=String(item.title||'').trim();if(!title)continue;
+  const itemWorkspaceId=b.workspaceId||workspaceByName.get(String(item.workspaceKey||'').toLowerCase())||null;
   const pool=item.kind==='routine'?existingRoutines:item.kind==='project'?existingProjects:existingTasks;
   const candidate=normaliseTitle(title),duplicate=(pool.results||[]).some((x:any)=>normaliseTitle(String(x.title||''))===candidate);
   if(duplicate){skipped++;continue;}
@@ -691,10 +610,10 @@ app.post('/api/context/suggestions/implement',async(c)=>{
   if(item.kind==='routine'){
    const frequency=['daily','weekly','monthly','custom'].includes(item.frequency)?item.frequency:'daily';
    const interval=Math.max(1,Number(item.intervalValue)||1);
-   await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,frequency,interval,JSON.stringify(Array.isArray(item.weekdays)?item.weekdays:[]),item.startDate||new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),item.scheduledTime||null,item.durationMinutes||null).run();
+   await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,itemWorkspaceId,title,item.description||null,frequency,interval,JSON.stringify(Array.isArray(item.weekdays)?item.weekdays:[]),item.startDate||new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),item.scheduledTime||null,item.durationMinutes||null).run();
   }
-  else if(item.kind==='project'){await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'active').run();}
-  else {await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,item.description||null,'not_started',['low','medium','high','urgent'].includes(item.priority)?item.priority:'medium',item.plannedDate||null).run();await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();}
+  else if(item.kind==='project'){await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(id,u.id,itemWorkspaceId,title,item.description||null,'active').run();}
+  else {await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,itemWorkspaceId,title,item.description||null,'not_started',['low','medium','high','urgent'].includes(item.priority)?item.priority:'medium',item.plannedDate||null).run();await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();}
   created++;
  }
  return c.json({ok:true,created,skipped});
