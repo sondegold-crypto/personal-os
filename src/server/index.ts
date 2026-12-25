@@ -555,12 +555,21 @@ app.post('/api/context/suggestions',async(c)=>{
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
    const messages=[{role:'system',content:systemPrompt},{role:'user',content:prompt}];
    const extractText=(value:any,depth=0):string=>{
-    if(depth>5||value==null)return '';
-    if(typeof value==='string')return value;
+    if(depth>12||value==null)return '';
+    if(typeof value==='string')return value.trim()?value:'';
     if(Array.isArray(value))return value.map((part:any)=>extractText(part,depth+1)).filter(Boolean).join('\\n');
     if(typeof value==='object'){
-     for(const key of ['response','output_text','text','content'])if(typeof value[key]==='string'&&value[key].trim())return value[key];
-     for(const key of ['choices','output','result','message','content'])if(value[key]!==undefined){const found=extractText(value[key],depth+1);if(found)return found;}
+     const preferred=['output_text','text','content','message','choices','output','response','result','generated_text'];
+     for(const key of preferred){
+      if(value[key]===undefined||value[key]===null)continue;
+      const found=extractText(value[key],depth+1);
+      if(found)return found;
+     }
+     for(const [key,child] of Object.entries(value)){
+      if(preferred.includes(key)||['id','object','created','model','service_tier','usage','prompt_logprobs','prompt_token_ids','prompt_text','kv_transfer_params','ec_transfer_params','metrics','finish_reason','index'].includes(key))continue;
+      const found=extractText(child,depth+1);
+      if(found)return found;
+     }
     }
     return '';
    };
