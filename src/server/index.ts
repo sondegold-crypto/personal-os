@@ -16,6 +16,37 @@ type Env = { DB: D1Binding; BETTER_AUTH_SECRET: string; ASSETS: AssetBinding; AI
 const app = new Hono<{ Bindings: Env }>();
 const statuses = ['not_started','in_progress','halfway','waiting','completed','cancelled'];
 const priorities = ['low','medium','high','urgent'];
+function parseAIJson(value:any):any {
+ const candidates:string[]=[];
+ const visit=(node:any,depth=0)=>{
+  if(node==null||depth>20)return;
+  if(typeof node==='string'){if(node.trim())candidates.push(node.trim());return;}
+  if(Array.isArray(node)){for(const item of node)visit(item,depth+1);return;}
+  if(typeof node!=='object')return;
+  if(Array.isArray(node.suggestions)||Array.isArray(node.projects)||Array.isArray(node.tasks))return;
+  const preferred=['output_text','text','content','message','delta','choices','output','response','result','generated_text','reasoning_content','tool_calls','function','arguments'];
+  for(const key of preferred)if(node[key]!==undefined&&node[key]!==null)visit(node[key],depth+1);
+  const ignored=new Set(['id','object','created','model','service_tier','usage','prompt_logprobs','prompt_token_ids','prompt_text','kv_transfer_params','ec_transfer_params','metrics','finish_reason','index']);
+  for(const [key,child] of Object.entries(node))if(!preferred.includes(key)&&!ignored.has(key))visit(child,depth+1);
+ };
+ visit(value);
+ for(const candidate of candidates){
+  const cleaned=candidate.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();
+  const start=cleaned.indexOf('{');if(start<0)continue;
+  let depth=0,inString=false,escaped=false;
+  for(let i=start;i<cleaned.length;i++){
+   const ch=cleaned[i];
+   if(inString){if(escaped)escaped=false;else if(ch==='\\\\')escaped=true;else if(ch==='"')inString=false;continue;}
+   if(ch==='"'){inString=true;continue;}
+   if(ch==='{')depth++;
+   else if(ch==='}'&&--depth===0){try{return JSON.parse(cleaned.slice(start,i+1));}catch{break;}}
+  }
+ }
+ const previews=candidates.slice(0,4).map(x=>x.slice(0,180).replace(/[\\r\\n]+/g,' '));
+ const shape=value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,child]:[string,any])=>[key,Array.isArray(child)?'array('+child.length+')':child===null?'null':typeof child])):typeof value;
+ throw new Error('AI response did not contain parseable JSON. Top-level shape: '+JSON.stringify(shape)+'; text previews: '+JSON.stringify(previews));
+}
+
 
 async function currentUser(c: any) {
   const auth = createAuth(c.env.DB, c.env.BETTER_AUTH_SECRET, new URL(c.req.url).origin);
@@ -293,9 +324,7 @@ app.post('/api/daylogs',async(c)=>{
     ].join(' ')},
     {role:'user',content:prompt}
    ],temperature:0.1,max_tokens:3500,response_format:{type:'json_object'}});
-   const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
-   const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('No structured response');
-   const parsed=JSON.parse(match[0]),validIds=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaceIds=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
+   const parsed=parseAIJson(result),validIds=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaceIds=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
    suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,15).map((x:any)=>{
     const action=['update_task','create_task','context_note'].includes(x.action)?x.action:'context_note';
     const matchedTaskId=validIds.has(x.matchedTaskId)?x.matchedTaskId:null;
@@ -383,9 +412,7 @@ app.post('/api/planning/proposals',async(c)=>{
    ].join(' ')},
    {role:'user',content:prompt}
   ],temperature:0.1,max_tokens:4500,response_format:{type:'json_object'}});
-  const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
-  const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('No structured response');
-  const parsed=JSON.parse(match[0]),validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
+  const parsed=parseAIJson(result),validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
   const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,35).map((x:any)=>{
    const action=['reschedule','create_routine'].includes(x.action)?x.action:'create_task';
    const date=typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)&&x.plannedDate>=today?x.plannedDate:null;
@@ -554,37 +581,7 @@ app.post('/api/context/suggestions',async(c)=>{
    ].join(' ');
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
    const messages=[{role:'system',content:systemPrompt},{role:'user',content:prompt}];
-   const collectModelText=(value:any,depth=0,out:string[]=[]):string[]=>{
-    if(depth>16||value==null)return out;
-    if(typeof value==='string'){if(value.trim())out.push(value.trim());return out;}
-    if(Array.isArray(value)){for(const part of value)collectModelText(part,depth+1,out);return out;}
-    if(typeof value==='object'){
-     const ignored=new Set(['id','object','created','model','service_tier','usage','prompt_logprobs','prompt_token_ids','prompt_text','kv_transfer_params','ec_transfer_params','metrics','finish_reason','index']);
-     const preferred=['output_text','text','content','message','delta','choices','output','response','result','generated_text'];
-     for(const key of preferred){if(value[key]!==undefined&&value[key]!==null)collectModelText(value[key],depth+1,out);}
-     for(const [key,child] of Object.entries(value)){if(preferred.includes(key)||ignored.has(key))continue;collectModelText(child,depth+1,out);}
-    }
-    return out;
-   };
-   const parseModelResult=(value:any)=>{
-    if(value&&typeof value==='object'&&!Array.isArray(value)&&Array.isArray(value.suggestions))return value;
-    const candidates=collectModelText(value);
-    for(const candidate of candidates){
-     const cleaned=candidate.replace(/^\`\`\`(?:json)?\s*/i,'').replace(/\s*\`\`\`$/,'').trim();
-     const start=cleaned.indexOf('{');if(start<0)continue;
-     let depth=0,inString=false,escaped=false,end=-1;
-     for(let i=start;i<cleaned.length;i++){
-      const ch=cleaned[i];
-      if(inString){if(escaped)escaped=false;else if(ch==='\\')escaped=true;else if(ch==='"')inString=false;continue;}
-      if(ch==='"'){inString=true;continue;}
-      if(ch==='{')depth++;else if(ch==='}'&&--depth===0){end=i;break;}
-     }
-     if(end<0)continue;
-     try{return JSON.parse(cleaned.slice(start,end+1));}catch{}
-    }
-    const shape=value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,child]:[string,any])=>[key,Array.isArray(child)?'array('+child.length+')':child===null?'null':typeof child])):typeof value;
-    throw new Error('The model response did not contain readable JSON text. Top-level shape: '+JSON.stringify(shape)+'; nested text candidates: '+candidates.length);
-   };
+   const parseModelResult=(value:any)=>parseAIJson(value);
    let modelResult:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages,temperature:0.1,max_tokens:6500,response_format:{type:'json_object'}});
    let parsed:any;
    try{parsed=parseModelResult(modelResult);}
@@ -804,9 +801,7 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
     'JSON schema: {"summary":"...","projects":[{"workspace":"...","title":"...","description":"..."}],"tasks":[{"workspace":"...","title":"...","description":"...","priority":"low|medium|high|urgent","projectTitle":"...","plannedDate":null,"hardDeadline":null}],"routines":[{"workspace":"...","title":"...","description":"...","frequency":"daily|weekly|monthly","weekdays":[],"scheduledTime":null,"durationMinutes":null}]}'
    ].join(' ');
    const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify({lifeContext:source.slice(0,65000),availableWorkspaces:allowedAreas})}],temperature:0.1,max_tokens:9000,response_format:{type:'json_object'}});
-   const raw=typeof result==='string'?result:typeof result?.response==='string'?result.response:typeof result?.choices?.[0]?.message?.content==='string'?result.choices[0].message.content:'';
-   const match=raw.match(/\{[\s\S]*\}/);if(!match)throw new Error('No structured response');
-   const parsed=JSON.parse(match[0]);
+   const parsed=parseAIJson(result);
    const validWorkspace=(v:any)=>allowedAreas.find(name=>name.toLowerCase()===String(v||'').trim().toLowerCase())||'';
    const aiProjects=(Array.isArray(parsed.projects)?parsed.projects:[]).slice(0,12).map((x:any)=>[validWorkspace(x.workspace),String(x.title||'').trim().slice(0,180),String(x.description||'').slice(0,1200)]).filter((x:any)=>x[0]&&x[1].length>2);
    const aiTasks=(Array.isArray(parsed.tasks)?parsed.tasks:[]).slice(0,80).map((x:any)=>[validWorkspace(x.workspace),String(x.title||'').trim().slice(0,180),String(x.description||'').slice(0,1200),['low','medium','high','urgent'].includes(x.priority)?x.priority:'medium',String(x.projectTitle||'').trim(),typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)?x.plannedDate:null,typeof x.hardDeadline==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.hardDeadline)?x.hardDeadline:null]).filter((x:any)=>x[0]&&x[1].length>2);
