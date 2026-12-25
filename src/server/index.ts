@@ -715,7 +715,8 @@ app.post('/api/context/suggestions',async(c)=>{
     'Use the existing workspace names when they fit. Existing workspace list is authoritative. Use an empty workspaceKey only when no existing workspace fits. Do not invent a new workspace name.',
     'For each proposal include exact source evidence, a concise reason, confidence and any assumption. Keep dates YYYY-MM-DD in Africa/Lagos time. Weekdays use Monday=0 through Sunday=6.',
     'Return only valid JSON, no markdown and no explanation outside JSON.',
-    'Return this shape: {"summary":"short summary of the interpreted life system","clarifyingQuestions":["one focused question at a time where possible"],"suggestions":[{"title":"...","kind":"task|routine|project","description":"...","sourceEvidence":"short exact quote from source","reason":"why this belongs in the plan, including any assumption","confidence":"high|medium|low","workspaceKey":"...","priority":"low|medium|high|urgent","plannedDate":null,"hardDeadline":null,"frequency":null,"intervalValue":1,"weekdays":[],"scheduledTime":null,"durationMinutes":null}]}',
+    'Before proposing tasks, classify the life context into a compact lifeMap. Keep background information separate from actionable work. Include only facts supported by source evidence. lifeMap keys: lifeAreas, responsibilities, goals, projects, recurringCommitments, fixedCommitments, preferences, constraints, people, background. Each list item must be an object with label, detail and evidence. Do not turn a responsibility, preference, person or background fact into a task. A goal is an outcome, not a task. A project is a multi-step outcome. A recurring commitment is a repeated time obligation, while a routine is a repeatable action the user wants to perform.',
+    'Return this shape: {"summary":"short summary of the interpreted life system","lifeMap":{"lifeAreas":[],"responsibilities":[],"goals":[],"projects":[],"recurringCommitments":[],"fixedCommitments":[],"preferences":[],"constraints":[],"people":[],"background":[]},"clarifyingQuestions":["one focused question at a time where possible"],"suggestions":[{"title":"...","kind":"task|routine|project","description":"...","sourceEvidence":"short exact quote from source","reason":"why this belongs in the plan, including any assumption","confidence":"high|medium|low","workspaceKey":"...","priority":"low|medium|high|urgent","plannedDate":null,"hardDeadline":null,"frequency":null,"intervalValue":1,"weekdays":[],"scheduledTime":null,"durationMinutes":null}]}',
     'Limit suggestions to the 25 most useful, actionable items across the entire context, not per paragraph. Prefer one well-designed routine for a repeated responsibility instead of separate tasks for every mention. Merge repeated descriptions of the same responsibility. A task needs a concrete next action or stated deliverable. A project needs a meaningful outcome with multiple steps. A routine needs an explicitly recurring activity. If the source does not establish a useful action or schedule, keep it as context and ask a question instead. Do not generate generic tasks such as manage my life, stay organised or keep improving.'
    ].join(' ');
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
@@ -740,7 +741,10 @@ app.post('/api/context/suggestions',async(c)=>{
    }).filter((x:any)=>x.title.length>=3&&(x.kind!=='routine'||(!!x.frequency&&(x.frequency!=='weekly'||x.weekdays.length>0)))):[];
    const used=new Set<string>();
    for(const item of aiItems){const key=normaliseTitleForAI(item.title);if(!key||used.has(key))continue;if(item.kind==='routine'&&item.frequency==='weekly'&&!item.weekdays.length)continue;suggestions.push(item);used.add(key);}
-   analysisMode='ai';analysisSummary=String(parsed.summary||'AI reviewed your context and prepared a small set of actionable proposals.');clarifyingQuestions=Array.isArray(parsed.clarifyingQuestions)?parsed.clarifyingQuestions.filter((x:any)=>typeof x==='string').slice(0,8):[];
+   const mapKeys=['lifeAreas','responsibilities','goals','projects','recurringCommitments','fixedCommitments','preferences','constraints','people','background'];
+   const lifeMap:any={};
+   for(const key of mapKeys){const rows=Array.isArray(parsed.lifeMap?.[key])?parsed.lifeMap[key]:[];lifeMap[key]=rows.slice(0,12).map((row:any)=>({label:String(row?.label||'').trim().slice(0,160),detail:String(row?.detail||'').trim().slice(0,600),evidence:String(row?.evidence||'').trim().slice(0,400)})).filter((row:any)=>row.label&&row.detail);}
+   analysisMode='ai';analysisSummary=String(parsed.summary||'AI reviewed your context and prepared a structured life map and actionable proposals.');clarifyingQuestions=Array.isArray(parsed.clarifyingQuestions)?parsed.clarifyingQuestions.filter((x:any)=>typeof x==='string').slice(0,8):[];
  }catch(error:any){const diagnostic=String(error?.message||error||'Unknown analysis error').replace(/[\\r\\n]+/g,' ').slice(0,500);console.error('Context intelligence analysis failed:',diagnostic);return c.json({error:'Personal OS could not complete its context analysis. '+diagnostic+' No basic sentence-to-task fallback was used.'},503);}
  function normaliseTitleForAI(value:string){return String(value||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();}
  const normalise=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
@@ -750,18 +754,20 @@ app.post('/api/context/suggestions',async(c)=>{
   let best:any=null,bestScore=0;
   for(const item of items){
    const other=normalise(String(item.title||''));if(!other)continue;
+   if(candidate===other){bestScore=1;best=item;continue;}
    const ow=words(other);let common=0;for(const word of cw)if(ow.has(word))common++;
-   const score=candidate===other?1:common/Math.max(1,Math.min(cw.size,ow.size));
+   const union=new Set([...cw,...ow]).size;
+   const score=common>=2?common/Math.max(1,union):0;
    if(score>bestScore){bestScore=score;best=item;}
   }
-  return bestScore>=0.72?{...best,matchScore:bestScore}:null;
+  return bestScore>=0.82?{...best,matchScore:bestScore}:null;
  };
  for(const item of suggestions){
   const pool=item.kind==='routine'?existingRoutines:item.kind==='project'?existingProjects:existingTasks;
   const match=findMatch(item.title,pool.results||[]);
   if(match){item.match=match;item.selected=false;}
  }
- return c.json({suggestions,analysedEntries:stored.length,usedSavedContext:stored.length>0,analysisMode,analysisSummary,clarifyingQuestions});
+ return c.json({suggestions,lifeMap:typeof lifeMap!=='undefined'?lifeMap:null,analysedEntries:stored.length,usedSavedContext:stored.length>0,analysisMode,analysisSummary,clarifyingQuestions});
 });
 app.post('/api/context/suggestions/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions:[];
