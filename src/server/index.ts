@@ -881,5 +881,28 @@ app.post('/api/ask',async(c)=>{
 });
 
 
+
+app.post('/api/voice/transcribe',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ if(!c.env.AI)return c.json({error:'Voice transcription is not available right now.'},503);
+ try{
+  const form=await c.req.formData();const audio=form.get('audio');
+  if(!(audio instanceof File)||!audio.size)return c.json({error:'Record some audio before transcribing.'},400);
+  if(audio.size>12*1024*1024)return c.json({error:'This recording is too large. Please record a shorter note.'},413);
+  const bytes=new Uint8Array(await audio.arrayBuffer());let binary='';
+  for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,Math.min(i+0x8000,bytes.length)));
+  const prompt=String(form.get('prompt')||'').slice(0,700);
+  const result=await c.env.AI.run('@cf/openai/whisper-large-v3-turbo',{
+   audio:btoa(binary),task:'transcribe',initial_prompt:prompt||'Transcribe the speaker accurately in their original language. Preserve names and details. Do not summarise.',condition_on_previous_text:false,beam_size:5
+  });
+  const text=String(result?.text||'').trim();
+  if(!text)return c.json({error:'No clear speech was detected. Try again in a quieter place and speak close to the microphone.'},422);
+  return c.json({text,wordCount:Number(result?.word_count||text.split(/\\s+/).length)});
+ }catch(error:any){
+  const message=String(error?.message||'');
+  return c.json({error:message.includes('limit')||message.includes('quota')?'The free daily voice transcription allowance has been reached. Try again after the daily reset.':'Voice transcription failed. Please try again.'},503);
+ }
+});
+
 app.all('*',(c)=>c.env.ASSETS.fetch(c.req.raw));
 export default app;
