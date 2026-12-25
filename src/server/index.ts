@@ -554,47 +554,42 @@ app.post('/api/context/suggestions',async(c)=>{
    ].join(' ');
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
    const messages=[{role:'system',content:systemPrompt},{role:'user',content:prompt}];
-   const extractText=(value:any,depth=0):string=>{
-    if(depth>12||value==null)return '';
-    if(typeof value==='string')return value.trim()?value:'';
-    if(Array.isArray(value))return value.map((part:any)=>extractText(part,depth+1)).filter(Boolean).join('\\n');
+   const collectModelText=(value:any,depth=0,out:string[]=[]):string[]=>{
+    if(depth>16||value==null)return out;
+    if(typeof value==='string'){if(value.trim())out.push(value.trim());return out;}
+    if(Array.isArray(value)){for(const part of value)collectModelText(part,depth+1,out);return out;}
     if(typeof value==='object'){
-     const preferred=['output_text','text','content','message','choices','output','response','result','generated_text'];
-     for(const key of preferred){
-      if(value[key]===undefined||value[key]===null)continue;
-      const found=extractText(value[key],depth+1);
-      if(found)return found;
-     }
-     for(const [key,child] of Object.entries(value)){
-      if(preferred.includes(key)||['id','object','created','model','service_tier','usage','prompt_logprobs','prompt_token_ids','prompt_text','kv_transfer_params','ec_transfer_params','metrics','finish_reason','index'].includes(key))continue;
-      const found=extractText(child,depth+1);
-      if(found)return found;
-     }
+     const ignored=new Set(['id','object','created','model','service_tier','usage','prompt_logprobs','prompt_token_ids','prompt_text','kv_transfer_params','ec_transfer_params','metrics','finish_reason','index']);
+     const preferred=['output_text','text','content','message','delta','choices','output','response','result','generated_text'];
+     for(const key of preferred){if(value[key]!==undefined&&value[key]!==null)collectModelText(value[key],depth+1,out);}
+     for(const [key,child] of Object.entries(value)){if(preferred.includes(key)||ignored.has(key))continue;collectModelText(child,depth+1,out);}
     }
-    return '';
+    return out;
    };
    const parseModelResult=(value:any)=>{
     if(value&&typeof value==='object'&&!Array.isArray(value)&&Array.isArray(value.suggestions))return value;
-    const raw=extractText(value).trim();
-    const cleaned=raw.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'').trim();
-    const start=cleaned.indexOf('{');
-    if(start<0)throw new Error('The model returned no JSON object. Response fields: '+(value&&typeof value==='object'?Object.keys(value).join(', '):typeof value));
-    let depth=0,inString=false,escaped=false,end=-1;
-    for(let i=start;i<cleaned.length;i++){
-     const ch=cleaned[i];
-     if(inString){if(escaped)escaped=false;else if(ch==='\\')escaped=true;else if(ch==='"')inString=false;continue;}
-     if(ch==='"'){inString=true;continue;}
-     if(ch==='{')depth++;else if(ch==='}'&&--depth===0){end=i;break;}
+    const candidates=collectModelText(value);
+    for(const candidate of candidates){
+     const cleaned=candidate.replace(/^\`\`\`(?:json)?\\s*/i,'').replace(/\\s*\`\`\`$/,'').trim();
+     const start=cleaned.indexOf('{');if(start<0)continue;
+     let depth=0,inString=false,escaped=false,end=-1;
+     for(let i=start;i<cleaned.length;i++){
+      const ch=cleaned[i];
+      if(inString){if(escaped)escaped=false;else if(ch==='\\\\')escaped=true;else if(ch==='"')inString=false;continue;}
+      if(ch==='"'){inString=true;continue;}
+      if(ch==='{')depth++;else if(ch==='}'&&--depth===0){end=i;break;}
+     }
+     if(end<0)continue;
+     try{return JSON.parse(cleaned.slice(start,end+1));}catch{}
     }
-    if(end<0)throw new Error('The model response contained incomplete JSON. Response preview: '+cleaned.slice(0,220));
-    try{return JSON.parse(cleaned.slice(start,end+1));}
-    catch{throw new Error('The model returned invalid JSON. Response preview: '+cleaned.slice(start,Math.min(end+1,start+220)));}
+    const shape=value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([key,child]:[string,any])=>[key,Array.isArray(child)?'array('+child.length+')':child===null?'null':typeof child])):typeof value;
+    throw new Error('The model response did not contain readable JSON text. Top-level shape: '+JSON.stringify(shape)+'; nested text candidates: '+candidates.length);
    };
    let modelResult:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages,temperature:0.1,max_tokens:6500,response_format:{type:'json_object'}});
    let parsed:any;
    try{parsed=parseModelResult(modelResult);}
    catch(firstError){
-    console.warn('Context intelligence JSON mode retry:',String((firstError as any)?.message||firstError).slice(0,300));
+    console.warn('Context intelligence JSON mode retry:',String((firstError as any)?.message||firstError).slice(0,500));
     modelResult=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages,temperature:0.1,max_tokens:6500});
     parsed=parseModelResult(modelResult);
    }
