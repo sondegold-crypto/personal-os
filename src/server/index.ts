@@ -245,18 +245,35 @@ async function ensureYearPlannerSchema(db:any){
  await db.prepare("CREATE INDEX IF NOT EXISTS planning_reviews_period_idx ON planning_reviews(user_id,year,review_type,period_end)").run();
  await db.prepare("CREATE TABLE IF NOT EXISTS planning_review_messages (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,review_id TEXT REFERENCES planning_reviews(id) ON DELETE CASCADE,role TEXT NOT NULL,content TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS planning_review_messages_idx ON planning_review_messages(user_id,review_id,created_at)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS goal_progress_logs (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,current_value REAL NOT NULL,note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS goal_progress_logs_goal_idx ON goal_progress_logs(user_id,goal_id,created_at DESC)").run();
 }
 /* Annual planning, quarterly goals and evidence-based reviews */
 app.get('/api/year-planner',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
  const year=Math.max(2000,Math.min(2100,Number(c.req.query('year'))||Number(new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}).slice(0,4))));
- const [plan,goals,workspaces,reviews]=await Promise.all([
+ const [plan,goals,workspaces,reviews,progressLogs]=await Promise.all([
   c.env.DB.prepare('SELECT * FROM year_plans WHERE user_id=? AND year=?').bind(u.id,year).first(),
   c.env.DB.prepare('SELECT * FROM goals WHERE user_id=? AND (plan_year=? OR (plan_year IS NULL AND target_date>=? AND target_date<=?)) ORDER BY plan_quarter,target_date,title').bind(u.id,year,year+'-01-01',year+'-12-31').all(),
   c.env.DB.prepare("SELECT w.id,w.name,w.color,COUNT(t.id) AS planned,SUM(CASE WHEN t.status='completed' THEN 1 ELSE 0 END) AS completed,SUM(CASE WHEN t.status NOT IN ('completed','cancelled') AND t.planned_date<? THEN 1 ELSE 0 END) AS overdue FROM workspaces w LEFT JOIN tasks t ON t.workspace_id=w.id AND t.user_id=w.user_id WHERE w.user_id=? GROUP BY w.id,w.name,w.color ORDER BY w.name").bind(year+'-01-01',u.id).all(),
-  c.env.DB.prepare('SELECT * FROM planning_reviews WHERE user_id=? AND year=? ORDER BY period_end DESC LIMIT 30').bind(u.id,year).all()
+  c.env.DB.prepare('SELECT * FROM planning_reviews WHERE user_id=? AND year=? ORDER BY period_end DESC LIMIT 30').bind(u.id,year).all(),
+  c.env.DB.prepare('SELECT l.* FROM goal_progress_logs l JOIN goals g ON g.id=l.goal_id WHERE l.user_id=? AND (g.plan_year=? OR (g.plan_year IS NULL AND g.target_date>=? AND g.target_date<=?)) ORDER BY l.created_at DESC LIMIT 250').bind(u.id,year,year+'-01-01',year+'-12-31').all()
  ]);
- return c.json({year,plan:plan||null,goals:goals.results||[],areas:workspaces.results||[],reviews:reviews.results||[]});
+ return c.json({year,plan:plan||null,goals:goals.results||[],areas:workspaces.results||[],reviews:reviews.results||[],progressLogs:progressLogs.results||[]});
+});
+app.post('/api/year-planner/goals/:id/progress',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const id=c.req.param('id'),b=await c.req.json<any>(),value=Number(b.currentValue);
+ if(!Number.isFinite(value)||value<0)return c.json({error:'Enter a valid progress value.'},400);
+ const goal=await c.env.DB.prepare('SELECT id,target_value FROM goals WHERE id=? AND user_id=?').bind(id,u.id).first<any>();
+ if(!goal)return c.json({error:'Goal not found.'},404);
+ await ensureYearPlannerSchema(c.env.DB);
+ const logId=crypto.randomUUID();
+ await c.env.DB.batch([
+  c.env.DB.prepare('UPDATE goals SET current_value=?,status=CASE WHEN target_value IS NOT NULL AND target_value>0 AND ?>=target_value THEN \'completed\' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(value,value,id,u.id),
+  c.env.DB.prepare('INSERT INTO goal_progress_logs(id,user_id,goal_id,current_value,note) VALUES(?,?,?,?,?)').bind(logId,u.id,id,value,String(b.note||'').slice(0,2000))
+ ]);
+ return c.json({ok:true,logId,currentValue:value});
 });
 app.post('/api/year-planner',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
