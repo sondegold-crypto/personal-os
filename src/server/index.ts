@@ -742,7 +742,7 @@ app.post('/api/planning/proposals',async(c)=>{
    if(proposedHours+addedHours>capacityLimit+0.001)return false;
    proposedHours+=addedHours;return true;
   });
-  const capacity={...capacitySummary,proposedHours:Number(proposedHours.toFixed(1)),capacityLimitedSuggestions:suggestions.length-withinCapacity.length};
+  const capacity={...capacitySummary,dailyCommitments:dayCommitments,observedTimeCalibration,proposedHours:Number(proposedHours.toFixed(1)),capacityLimitedSuggestions:suggestions.length-withinCapacity.length};
   const capacityNote=availableHours!==null&&withinCapacity.length!==suggestions.length?' Some suggestions were left out because they exceeded the flexible planning allowance.':availableHours!==null&&usableFlexibleHours===0?' No flexible hours remain after existing commitments and the planning buffer.':'';
   return c.json({analysisMode:'ai',summary:String(parsed.summary||'Review these weekly plan suggestions.')+capacityNote,suggestions:withinCapacity,capacity});
 
