@@ -235,9 +235,20 @@ app.delete('/api/goals/:id',async(c)=>{const u=await requireUser(c);if(!u)return
 
 
 
+async function ensureYearPlannerSchema(db:any){
+ const info=await db.prepare('PRAGMA table_info(goals)').all();
+ const columns=new Set((info.results||[]).map((x:any)=>String(x.name)));
+ const additions:[string,string][]=[['plan_year','INTEGER'],['plan_quarter','TEXT'],['life_area','TEXT'],['success_measure','TEXT'],['review_cadence',"TEXT NOT NULL DEFAULT 'weekly'"]];
+ for(const [name,type] of additions)if(!columns.has(name))await db.prepare('ALTER TABLE goals ADD COLUMN '+name+' '+type).run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS year_plans (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,year INTEGER NOT NULL,vision TEXT,annual_theme TEXT,focus_areas TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,year))").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS planning_reviews (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,year INTEGER NOT NULL,review_type TEXT NOT NULL,period_start TEXT NOT NULL,period_end TEXT NOT NULL,summary TEXT,reflection TEXT,metrics_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS planning_reviews_period_idx ON planning_reviews(user_id,year,review_type,period_end)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS planning_review_messages (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,review_id TEXT REFERENCES planning_reviews(id) ON DELETE CASCADE,role TEXT NOT NULL,content TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS planning_review_messages_idx ON planning_review_messages(user_id,review_id,created_at)").run();
+}
 /* Annual planning, quarterly goals and evidence-based reviews */
 app.get('/api/year-planner',async(c)=>{
- const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
  const year=Math.max(2000,Math.min(2100,Number(c.req.query('year'))||Number(new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}).slice(0,4))));
  const [plan,goals,workspaces,reviews]=await Promise.all([
   c.env.DB.prepare('SELECT * FROM year_plans WHERE user_id=? AND year=?').bind(u.id,year).first(),
