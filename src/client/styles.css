@@ -312,3 +312,13 @@
  .page-content{min-width:0}
 }
 @media(min-width:901px){.sidebar-backdrop{display:none}}
+
+.life-map-panel{display:flex;flex-direction:column;gap:14px}
+.life-map-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.life-map-group{min-width:0;padding:14px;border:1px solid var(--border,#e7e7e2);border-radius:10px;background:var(--surface-muted,#fafaf7)}
+.life-map-group h3{margin:0 0 8px;font-size:12px;text-transform:capitalize;color:var(--text,#30382d)}
+.life-map-item{padding:9px 0;border-top:1px solid var(--border,#e7e7e2)}
+.life-map-item strong{font-size:12px}
+.life-map-item p{margin:4px 0;font-size:11px;line-height:1.55;color:var(--muted,#72796d)}
+.life-map-item small{display:block;font-size:10px;line-height:1.5;color:var(--muted,#92988e)}
+@media(max-width:650px){.life-map-grid{grid-template-columns:1fr}}
