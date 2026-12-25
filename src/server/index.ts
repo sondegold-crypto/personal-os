@@ -298,6 +298,24 @@ app.post('/api/year-planner/goals',async(c)=>{
  await c.env.DB.prepare('INSERT INTO goals(id,user_id,workspace_id,title,description,status,target_date,target_value,current_value,unit,plan_year,plan_quarter,life_area,success_measure,review_cadence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,String(b.description||''), 'active',b.targetDate||null,b.targetValue===''||b.targetValue==null?null:Number(b.targetValue),b.currentValue===''||b.currentValue==null?0:Number(b.currentValue),String(b.unit||''),year,quarter,String(b.lifeArea||''),String(b.successMeasure||''),['daily','weekly','monthly','quarterly'].includes(b.reviewCadence)?b.reviewCadence:'weekly').run();
  return c.json({ok:true,id},201);
 });
+app.patch('/api/year-planner/goals/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const id=c.req.param('id'),b=await c.req.json<any>(),title=String(b.title||'').trim(),year=Number(b.year),quarter=['Q1','Q2','Q3','Q4'].includes(b.quarter)?b.quarter:null;
+ if(!title||title.length>240)return c.json({error:'Add a clear goal title.'},400);
+ if(!Number.isInteger(year)||year<2000||year>2100)return c.json({error:'Choose a valid year.'},400);
+ if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid life area.'},400);
+ const goal=await c.env.DB.prepare('SELECT id FROM goals WHERE id=? AND user_id=?').bind(id,u.id).first();
+ if(!goal)return c.json({error:'Goal not found.'},404);
+ await c.env.DB.prepare('UPDATE goals SET workspace_id=?,title=?,description=?,target_date=?,target_value=?,unit=?,plan_year=?,plan_quarter=?,life_area=?,success_measure=?,review_cadence=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(b.workspaceId||null,title,String(b.description||''),b.targetDate||null,b.targetValue===''||b.targetValue==null?null:Number(b.targetValue),String(b.unit||''),year,quarter,String(b.lifeArea||'Personal'),String(b.successMeasure||''),['daily','weekly','monthly','quarterly'].includes(b.reviewCadence)?b.reviewCadence:'weekly',id,u.id).run();
+ return c.json({ok:true});
+});
+app.delete('/api/year-planner/goals/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const id=c.req.param('id'),goal=await c.env.DB.prepare('SELECT id FROM goals WHERE id=? AND user_id=?').bind(id,u.id).first();
+ if(!goal)return c.json({error:'Goal not found.'},404);
+ await c.env.DB.prepare("UPDATE goals SET status='archived',updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?").bind(id,u.id).run();
+ return c.json({ok:true,archived:true});
+});
 app.post('/api/year-planner/reviews',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const b=await c.req.json<any>(),year=Number(b.year),type=['weekly','monthly','quarterly','annual'].includes(b.reviewType)?b.reviewType:'weekly',start=String(b.periodStart||''),end=String(b.periodEnd||'');
