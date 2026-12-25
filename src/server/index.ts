@@ -557,7 +557,7 @@ app.post('/api/daylogs',async(c)=>{
     {role:'system',content:[
      'You analyse a personal daily log and propose precise changes to a task system.',
      'Read the whole entry and match statements to existing tasks by meaning, not just identical wording.',
-     'Return only JSON with shape {"summary":"...","suggestions":[{"action":"update_task|create_task|update_routine|create_routine|context_note","text":"editable concise description","title":"task or routine title when creating","matchedTaskId":"existing task id only when clearly matched","matchedRoutineId":"existing routine id only when clearly matched","status":"completed|in_progress|halfway|waiting|not_started","plannedDate":"YYYY-MM-DD or null","hardDeadline":"YYYY-MM-DD or null","frequency":"daily|weekly|monthly or null","weekdays":[0,1],"scheduledTime":"HH:MM or null","durationMinutes":30,"active":false,"priority":"low|medium|high|urgent","workspaceId":"one of the supplied workspace ids or null","reason":"why this change is proposed","sourceEvidence":"short exact phrase from the log","confidence":"high|medium|low"}]}.',
+     'Return only JSON with shape {"summary":"...","suggestions":[{"action":"update_task|create_task|update_routine|create_routine|context_note","text":"editable concise description","title":"task or routine title when creating","matchedTaskId":"existing task id only when clearly matched","matchedRoutineId":"existing routine id only when clearly matched","status":"completed|in_progress|halfway|waiting|not_started","plannedDate":"YYYY-MM-DD or null","hardDeadline":"YYYY-MM-DD or null","frequency":"daily|weekly|monthly or null","weekdays":[0,1],"scheduledTime":"HH:MM or null","durationMinutes":30,"description":"routine details or change","monthlyRule":"date|first:0|last:6","active":false,"priority":"low|medium|high|urgent","workspaceId":"one of the supplied workspace ids or null","reason":"why this change is proposed","sourceEvidence":"short exact phrase from the log","confidence":"high|medium|low"}]}.',
      'Use update_task for progress, completion, blockers or schedule changes to an existing task. Use create_task only for a genuinely new actionable commitment. Use update_routine only when the user clearly changes an existing routine. Use create_routine only when the user clearly describes a repeated activity, not a one-off intention. Weekly weekdays use Monday=0 through Sunday=6. For a routine the user wants to stop permanently, set active=false. Temporary breaks belong in Life Phases and must not deactivate routines. Use context_note for durable information that does not belong in a task.',
      'If the match is uncertain, do not attach a task ID. Ask a question in the summary or omit the suggestion. Do not create a duplicate for an existing task.',
      'Keep the number of suggestions small and useful, maximum 15. Do not return a transcript or split every sentence into an action.',
@@ -572,11 +572,11 @@ app.post('/api/daylogs',async(c)=>{
     const statusMap:any={completed:'completed',in_progress:'in_progress',halfway:'halfway',waiting:'waiting',not_started:'not_started'};
     const date=(v:any)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:null;
     const ws=matchedTaskId?(taskRows.results||[]).find((t:any)=>t.id===matchedTaskId)?.workspace_id||null:matchedRoutine?.workspace_id||(validWorkspaceIds.has(x.workspaceId)?x.workspaceId:null);
-    return {id:crypto.randomUUID(),action,text:String(x.text||x.title||'').slice(0,500),title:String(x.title||'').slice(0,180),matchedTaskId:action==='update_task'?matchedTaskId:null,matchedRoutineId:action==='update_routine'?matchedRoutineId:null,status:statusMap[x.status]||null,plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),frequency:['daily','weekly','monthly'].includes(x.frequency)?x.frequency:null,weekdays:Array.isArray(x.weekdays)?x.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[],scheduledTime:typeof x.scheduledTime==='string'&&/^([01]\\d|2[0-3]):[0-5]\\d$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,active:typeof x.active==='boolean'?x.active:null,priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId:ws,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,300),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:false};
+    return {id:crypto.randomUUID(),action,text:String(x.text||x.title||'').slice(0,500),title:String(x.title||'').slice(0,180),matchedTaskId:action==='update_task'?matchedTaskId:null,matchedRoutineId:action==='update_routine'?matchedRoutineId:null,status:statusMap[x.status]||null,plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),frequency:['daily','weekly','monthly'].includes(x.frequency)?x.frequency:null,weekdays:Array.isArray(x.weekdays)?x.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[],scheduledTime:typeof x.scheduledTime==='string'&&/^([01]\\d|2[0-3]):[0-5]\\d$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,description:String(x.description||'').slice(0,500),monthlyRule:typeof x.monthlyRule==='string'&&/^(date|first:[0-6]|second:[0-6]|third:[0-6]|fourth:[0-6]|last:[0-6])$/.test(x.monthlyRule)?x.monthlyRule:'date',active:typeof x.active==='boolean'?x.active:null,priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId:ws,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,300),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:false};
    }).filter((x:any)=>x.text.length>0&&(x.action!=='update_task'||(!!x.matchedTaskId&&!!(x.status||x.plannedDate||x.hardDeadline)))&&(x.action!=='create_task'||x.title.length>=3)&&(x.action!=='update_routine'||(!!x.matchedRoutineId&&!!(x.frequency||x.scheduledTime||x.durationMinutes||x.active!==null)))&&(x.action!=='create_routine'||(x.title.length>=3&&!!x.frequency&&(x.frequency!=='weekly'||x.weekdays.length>0)));
  }
  if(!suggestions.length){
-  suggestions=entry.split(/[.!?\\n]+/).map((line:string)=>line.trim()).filter(Boolean).slice(0,12).map((line:string)=>({id:crypto.randomUUID(),action:'context_note',text:line,reason:'Saved as a reviewable note because structured task matching was unavailable.',sourceEvidence:line,confidence:'low',approved:true}));
+  suggestions=entry.split(/[.!?\\n]+/).map((line:string)=>line.trim()).filter(Boolean).slice(0,12).map((line:string)=>({id:crypto.randomUUID(),action:'context_note',text:line,reason:'Saved as a reviewable note because structured task matching was unavailable.',sourceEvidence:line,confidence:'low',approved:false}));
  }
  const id=crypto.randomUUID();
  await c.env.DB.prepare('INSERT INTO daylogs(id,user_id,body,suggestions_json) VALUES(?,?,?,?)').bind(id,u.id,entry,JSON.stringify(suggestions)).run();
@@ -584,12 +584,13 @@ app.post('/api/daylogs',async(c)=>{
 });
 app.post('/api/daylogs/:id/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ await ensureLifePhasesSchema(c.env.DB);
  const id=c.req.param('id'),log=await c.env.DB.prepare('SELECT * FROM daylogs WHERE id=? AND user_id=?').bind(id,u.id).first<any>();
  if(!log)return c.json({error:'DayLog entry not found.'},404);
  const b=await c.req.json<any>(),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved):[];
  if(!items.length)return c.json({error:'Select at least one suggestion to implement.'},400);
- const tasks=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=?').bind(u.id).all(),validIds=new Set((tasks.results||[]).map((x:any)=>x.id));
- let updated=0,created=0,notes=0,skipped=0;
+ const [tasks,routines]=await Promise.all([c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=?').bind(u.id).all(),c.env.DB.prepare('SELECT id FROM routines WHERE user_id=?').bind(u.id).all()]);const validIds=new Set((tasks.results||[]).map((x:any)=>x.id)),validRoutineIds=new Set((routines.results||[]).map((x:any)=>x.id));
+ let updated=0,created=0,notes=0,skipped=0,routinesCreated=0,routinesUpdated=0;
  for(const item of items){
   if(item.action==='update_task'){
    if(!validIds.has(item.matchedTaskId)){skipped++;continue;}
@@ -604,16 +605,28 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
    const title=String(item.title||'').trim();if(title.length<3){skipped++;continue;}
    const duplicate=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND lower(title)=lower(?) LIMIT 1').bind(u.id,title).first<any>();if(duplicate){skipped++;continue;}
    const id2=crypto.randomUUID(),workspaceId=item.workspaceId&&await ownsWorkspace(c,u.id,item.workspaceId)?item.workspaceId:null;
-   await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,hard_deadline) VALUES(?,?,?,?,?,?,?,?,?)').bind(id2,u.id,workspaceId,title,String(item.text||''),'not_started','medium',item.plannedDate||null,item.hardDeadline||null).run();
+   await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,hard_deadline,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id2,u.id,workspaceId,title,String(item.text||''),'not_started',priorities.includes(item.priority)?item.priority:'medium',item.plannedDate||null,item.hardDeadline||null,item.durationMinutes||null).run();
    await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id2,'created',title,'Created from approved DayLog').run();created++;
+  }else if(item.action==='update_routine'){
+   if(!validRoutineIds.has(item.matchedRoutineId)){skipped++;continue;}const old=await c.env.DB.prepare('SELECT * FROM routines WHERE id=? AND user_id=?').bind(item.matchedRoutineId,u.id).first<any>();if(!old){skipped++;continue;}const sets:string[]=[],vals:any[]=[];
+   if(item.frequency&&['daily','weekly','monthly'].includes(item.frequency)){if(item.frequency==='weekly'&&(!Array.isArray(item.weekdays)||!item.weekdays.length)){skipped++;continue;}sets.push('frequency=?');vals.push(item.frequency);if(item.frequency==='monthly'){sets.push('weekdays=?');vals.push(JSON.stringify({monthlyRule:item.monthlyRule||'date'}));}else sets.push('weekdays=?'),vals.push(JSON.stringify(item.frequency==='weekly'?item.weekdays:[]));}
+   if(item.scheduledTime!==null&&item.scheduledTime!==undefined){sets.push('scheduled_time=?');vals.push(item.scheduledTime);}
+   if(item.durationMinutes!==null&&item.durationMinutes!==undefined){sets.push('duration_minutes=?');vals.push(item.durationMinutes);}
+   if(item.description){sets.push('description=?');vals.push(item.description);}
+   if(typeof item.active==='boolean'){sets.push('active=?');vals.push(item.active?1:0);}
+   if(sets.length){sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(old.id,u.id);await c.env.DB.prepare('UPDATE routines SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();routinesUpdated++;}else skipped++;
+  }else if(item.action==='create_routine'){
+   const title=String(item.title||'').trim(),frequency=['daily','weekly','monthly'].includes(item.frequency)?item.frequency:'daily',days=Array.isArray(item.weekdays)?item.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[];if(title.length<3||(frequency==='weekly'&&!days.length)){skipped++;continue;}
+   const duplicate=await c.env.DB.prepare('SELECT id FROM routines WHERE user_id=? AND lower(title)=lower(?) AND active=1 LIMIT 1').bind(u.id,title).first();if(duplicate){skipped++;continue;}const workspaceId=item.workspaceId&&await ownsWorkspace(c,u.id,item.workspaceId)?item.workspaceId:null,weekdays=frequency==='monthly'?JSON.stringify({monthlyRule:item.monthlyRule||'date'}):JSON.stringify(frequency==='weekly'?days:[]),routineId=crypto.randomUUID();
+   await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(routineId,u.id,workspaceId,title,String(item.description||item.text||''),frequency,1,weekdays,new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),item.scheduledTime||null,item.durationMinutes||null,10).run();routinesCreated++;
   }else if(item.action==='context_note'){
    const body=String(item.text||'').trim();if(!body){skipped++;continue;}
    const exists=await c.env.DB.prepare('SELECT id FROM context_entries WHERE user_id=? AND body=? LIMIT 1').bind(u.id,body).first<any>();if(exists){skipped++;continue;}
-   await c.env.DB.prepare('INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type) VALUES(?,?,NULL,?,?,?)').bind(crypto.randomUUID(),u.id,'DayLog context · '+new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),body,'daylog').run();notes++;
+   await c.env.DB.prepare('INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,item.workspaceId&&await ownsWorkspace(c,u.id,String(item.workspaceId))?String(item.workspaceId):null,'DayLog context · '+new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Lagos'}),body,'daylog').run();notes++;
   }else skipped++;
  }
  await c.env.DB.prepare('UPDATE daylogs SET suggestions_json=? WHERE id=? AND user_id=?').bind(JSON.stringify(items),id,u.id).run();
- return c.json({ok:true,updated,created,notes,skipped});
+ return c.json({ok:true,updated,created,notes,skipped,routinesCreated,routinesUpdated});
 });
 
 
