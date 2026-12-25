@@ -510,9 +510,9 @@ app.post('/api/context/suggestions',async(c)=>{
  const b=await c.req.json<any>();const input=String(b.body||'').trim();const wid=b.workspaceId||null;
  if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
  const {results:stored}=await (wid
-  ?c.env.DB.prepare("SELECT title,body FROM context_entries WHERE user_id=? AND (workspace_id IS NULL OR workspace_id=?) ORDER BY updated_at DESC").bind(u.id,wid).all()
-  :c.env.DB.prepare("SELECT title,body FROM context_entries WHERE user_id=? AND workspace_id IS NULL ORDER BY updated_at DESC").bind(u.id).all());
- const source=[...stored.map((x:any)=>[String(x.title||''),String(x.body||'')].filter(Boolean).join(': ')),input].filter(Boolean).join('\n\n');
+  ?c.env.DB.prepare("SELECT ce.title,ce.body,ce.workspace_id,w.name AS workspace_name FROM context_entries ce LEFT JOIN workspaces w ON w.id=ce.workspace_id WHERE ce.user_id=? AND (ce.workspace_id IS NULL OR ce.workspace_id=?) ORDER BY ce.updated_at DESC").bind(u.id,wid).all()
+  :c.env.DB.prepare("SELECT ce.title,ce.body,ce.workspace_id,w.name AS workspace_name FROM context_entries ce LEFT JOIN workspaces w ON w.id=ce.workspace_id WHERE ce.user_id=? ORDER BY ce.updated_at DESC").bind(u.id).all());
+ const source=[...stored.map((x:any)=>[(x.workspace_name?'['+String(x.workspace_name)+' workspace context]':'[Personal context]'),String(x.title||''),String(x.body||'')].filter(Boolean).join(': ')),input].filter(Boolean).join('\n\n');
  if(!source.trim())return c.json({error:'Save some context or add text before asking Personal OS to find routines and actions.'},400);
  const suggestions:any[]=[];
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
@@ -559,11 +559,19 @@ app.post('/api/context/suggestions',async(c)=>{
    if(!jsonMatch)throw new Error('The model did not return structured JSON.');
    const parsed=JSON.parse(jsonMatch[0]);
    const allowedWorkspaces=new Set((allWorkspaces.results||[]).map((x:any)=>String(x.name||'')));
+   const cleanRoutineTitle=(value:string)=>{
+    let title=String(value||'').trim().replace(/^(?:i want to|i need to|i should|i must|i plan to|my goal is to)\\s+/i,'');
+    title=title.replace(/\\s+(?:daily|every day|each day|weekly|every week|regularly|every morning|each morning|every evening|each evening)$/i,'').trim();
+    title=title.replace(/^(post|publish|promote|market|advertise|share)\\s+my\\s+/i,'$1 ');
+    return title?title.charAt(0).toUpperCase()+title.slice(1):title;
+   };
    const aiItems=Array.isArray(parsed.suggestions)?parsed.suggestions.slice(0,40).map((x:any)=>{
     const kind=['task','routine','project'].includes(x.kind)?x.kind:'task';
-    const date=(v:any)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:null;
+    const date=(v:any)=>typeof v==='string'&&/^\\d{4}-\\d{2}-\\d{2}$/.test(v)?v:null;
     const weekdays=Array.isArray(x.weekdays)?[...new Set(x.weekdays.map(Number).filter((d:number)=>Number.isInteger(d)&&d>=0&&d<=6))]:[];
-    return {id:crypto.randomUUID(),title:String(x.title||'').trim().slice(0,180),kind,selected:true,description:String(x.sourceEvidence||x.description||'').slice(0,1200),reason:String(x.reason||'').slice(0,500),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',workspaceKey:allowedWorkspaces.has(x.workspaceKey)?x.workspaceKey:'',priority:['low','medium','high','urgent'].includes(x.priority)?x.priority:'medium',plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),frequency:['daily','weekly','monthly','custom'].includes(x.frequency)?x.frequency:null,intervalValue:Math.max(1,Number(x.intervalValue)||1),weekdays,scheduledTime:typeof x.scheduledTime==='string'&&/^\d{2}:\d{2}$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number(x.durationMinutes)>0?Math.min(1440,Number(x.durationMinutes)):null};
+    const rawTitle=String(x.title||'').trim();
+    const title=kind==='routine'?cleanRoutineTitle(rawTitle):rawTitle;
+    return {id:crypto.randomUUID(),title:title.slice(0,180),kind,selected:true,description:String(x.sourceEvidence||x.description||'').slice(0,1200),reason:String(x.reason||'').slice(0,500),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',workspaceKey:allowedWorkspaces.has(x.workspaceKey)?x.workspaceKey:'',priority:['low','medium','high','urgent'].includes(x.priority)?x.priority:'medium',plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),frequency:['daily','weekly','monthly','custom'].includes(x.frequency)?x.frequency:null,intervalValue:Math.max(1,Number(x.intervalValue)||1),weekdays,scheduledTime:typeof x.scheduledTime==='string'&&/^\\d{2}:\\d{2}$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number(x.durationMinutes)>0?Math.min(1440,Number(x.durationMinutes)):null};
    }).filter((x:any)=>x.title.length>=3&&(x.kind!=='routine'||(!!x.frequency&&(x.frequency!=='weekly'||x.weekdays.length>0)))):[];
    const used=new Set<string>();
    for(const item of aiItems){const key=normaliseTitleForAI(item.title);if(!key||used.has(key))continue;if(item.kind==='routine'&&item.frequency==='weekly'&&!item.weekdays.length)continue;suggestions.push(item);used.add(key);}
