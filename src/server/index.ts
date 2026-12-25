@@ -689,6 +689,7 @@ app.post('/api/planning/proposals',async(c)=>{
   
   const taskById=new Map((taskRows.results||[]).map((t:any)=>[t.id,t]));
   let proposedHours=0;
+  const capacityLimit=usableFlexibleHours??0;
   const withinCapacity=suggestions.filter((item:any)=>{
    if(availableHours===null)return true;
    let addedHours=0;
@@ -699,7 +700,7 @@ app.post('/api/planning/proposals',async(c)=>{
     const wasAlreadyScheduled=!!(original?.planned_date&&original.planned_date>=today&&original.planned_date<=weekEnd);
     if(!wasAlreadyScheduled)addedHours=(Number(original?.duration_minutes)||Number(item.durationMinutes)||0)/60;
    }
-   if(proposedHours+addedHours>usableFlexibleHours+0.001)return false;
+   if(proposedHours+addedHours>capacityLimit+0.001)return false;
    proposedHours+=addedHours;return true;
   });
   const capacity={...capacitySummary,proposedHours:Number(proposedHours.toFixed(1)),capacityLimitedSuggestions:suggestions.length-withinCapacity.length};
