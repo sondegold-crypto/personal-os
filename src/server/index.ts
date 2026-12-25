@@ -385,7 +385,7 @@ app.post('/api/planning/proposals',async(c)=>{
  const body=await c.req.json<any>().catch(()=>({})),weeklySummary=String(body.weeklySummary||'').trim().slice(0,12000);
  const [taskRows,routineRows,workspaceRows,contextRows,completionRows,routineHistoryRows,rescheduleRows]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,hard_deadline,start_time,end_time,duration_minutes,workspace_id FROM tasks WHERE user_id=? AND status NOT IN ('completed','cancelled') ORDER BY CASE WHEN planned_date IS NULL THEN 1 ELSE 0 END,planned_date,start_time LIMIT 70").bind(u.id).all(),
-  c.env.DB.prepare("SELECT title,description,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 60").bind(u.id).all(),
+  c.env.DB.prepare("SELECT title,description,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines WHERE user_id=? AND active=1 LIMIT 40").bind(u.id).all(),
   c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
   c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 25").bind(u.id).all(),
   c.env.DB.prepare("SELECT strftime('%w',created_at) AS weekday,COUNT(*) AS total FROM task_history WHERE user_id=? AND action='status_changed' AND new_value='completed' AND created_at>=datetime('now','-90 days') GROUP BY strftime('%w',created_at)").bind(u.id).all(),
@@ -407,7 +407,7 @@ app.post('/api/planning/proposals',async(c)=>{
     'Convert one-off actions into dated tasks. Convert clearly repeated activities into recurring routine suggestions. Do not create routines for one-off tasks.',
     'If a weekday or frequency is unclear, explain what is missing in summary instead of inventing it.',
     'Plan the next seven days from today using Africa/Lagos. Respect existing scheduled tasks and routines as unavailable blocks. Do not move fixed commitments or tasks with hard deadlines unless the user explicitly asks. Leave realistic breaks.',
-    'Prioritise deadlines and urgent work. Avoid duplicates against existing tasks and routines. Do not invent deadlines, owners, times or recurrence days. Return up to 25 suggestions. Use only supplied task and workspace IDs.',
+    'Prioritise deadlines and urgent work. Avoid duplicates against existing tasks and routines. Do not invent deadlines, owners, times or recurrence days. Return up to 18 useful suggestions. Use only supplied task and workspace IDs. Keep the JSON concise.',
     'Use observedWorkPatterns as limited evidence about the user\'s actual habits. Weekday values in the data use JavaScript-style Sunday=0 through Saturday=6. Prefer days on which the user has consistently completed work when choosing flexible study or work blocks, but never override fixed commitments or deadlines. Treat sparse data as inconclusive. Do not infer personality, health, motivation or sensitive traits. Explain any schedule adjustment based on observed patterns.'
    ].join(' ')},
    {role:'user',content:prompt}
