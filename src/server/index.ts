@@ -352,6 +352,7 @@ app.post('/api/year-planner',async(c)=>{
 });
 app.post('/api/year-planner/goals',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ await ensureYearPlannerSchema(c.env.DB);
  const b=await c.req.json<any>(),title=String(b.title||'').trim(),year=Number(b.year),quarter=['Q1','Q2','Q3','Q4'].includes(b.quarter)?b.quarter:null;
  if(!title||title.length>240)return c.json({error:'Add a clear goal title.'},400);
  if(!Number.isInteger(year)||year<2000||year>2100)return c.json({error:'Choose a valid year.'},400);
