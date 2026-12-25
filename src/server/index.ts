@@ -241,7 +241,7 @@ async function ensureLifePhasesSchema(db:any){
  await db.prepare("CREATE TABLE IF NOT EXISTS activity_pauses (id TEXT PRIMARY KEY,phase_id TEXT NOT NULL REFERENCES life_phases(id) ON DELETE CASCADE,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,activity_type TEXT NOT NULL,activity_id TEXT NOT NULL,activity_title TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '',pause_until TEXT NOT NULL,resumed_at TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS activity_pauses_lookup_idx ON activity_pauses(user_id,activity_type,activity_id,pause_until,resumed_at)").run();
 }
-function ensureYearPlannerSchema(db:any){
+async function ensureYearPlannerSchema(db:any){
  const info=await db.prepare('PRAGMA table_info(goals)').all();
  const columns=new Set((info.results||[]).map((x:any)=>String(x.name)));
  const additions:[string,string][]=[['plan_year','INTEGER'],['plan_quarter','TEXT'],['life_area','TEXT'],['success_measure','TEXT'],['review_cadence',"TEXT NOT NULL DEFAULT 'weekly'"]];
