@@ -392,3 +392,11 @@
 .active-phase-banner-copy strong{font-size:14px;color:var(--text,#20251f)}
 .active-phase-banner-copy p,.active-phase-banner-copy small{margin:0;color:var(--muted,#737970);font-size:12px;line-height:1.5}
 @media(max-width:640px){.active-phase-banner{align-items:flex-start;flex-wrap:wrap;padding:13px}.active-phase-banner-copy{width:calc(100% - 54px);flex:1}.active-phase-banner>.text-button{margin-left:52px}}
+
+
+/* Keep the entire navigation content in one reliable scroll container */
+.sidebar{height:100vh;height:100dvh;min-height:0;overflow-x:hidden;overflow-y:scroll!important;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;touch-action:pan-y;scrollbar-gutter:stable;}
+.sidebar>*{flex-shrink:0;}
+.sidebar nav{min-height:max-content;}
+.sidebar .sidebar-bottom{margin-top:20px;padding-bottom:env(safe-area-inset-bottom,0px);}
+.sidebar:focus-within{scrollbar-color:#aeb9a6 transparent;}
