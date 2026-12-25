@@ -322,3 +322,12 @@
 .life-map-item p{margin:4px 0;font-size:11px;line-height:1.55;color:var(--muted,#72796d)}
 .life-map-item small{display:block;font-size:10px;line-height:1.5;color:var(--muted,#92988e)}
 @media(max-width:650px){.life-map-grid{grid-template-columns:1fr}}
+
+/* Desktop navigation can collapse and slide back in from the menu control */
+@media(min-width:901px){
+ .sidebar{transition:transform .24s ease}
+ .sidebar.desktop-collapsed{transform:translateX(-105%)}
+ .app-shell.nav-collapsed .main-area{margin-left:0}
+ .mobile-menu-button{display:grid;flex:none}
+ .close-menu{display:grid!important}
+}
