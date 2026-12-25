@@ -270,10 +270,8 @@ app.post('/api/year-planner/goals/:id/progress',async(c)=>{
  if(!goal)return c.json({error:'Goal not found.'},404);
  await ensureYearPlannerSchema(c.env.DB);
  const logId=crypto.randomUUID();
- await c.env.DB.batch([
-  c.env.DB.prepare('UPDATE goals SET current_value=?,status=CASE WHEN target_value IS NOT NULL AND target_value>0 AND ?>=target_value THEN \'completed\' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(value,value,id,u.id),
-  c.env.DB.prepare('INSERT INTO goal_progress_logs(id,user_id,goal_id,current_value,note) VALUES(?,?,?,?,?)').bind(logId,u.id,id,value,String(b.note||'').slice(0,2000))
- ]);
+ await c.env.DB.prepare('UPDATE goals SET current_value=?,status=CASE WHEN target_value IS NOT NULL AND target_value>0 AND ?>=target_value THEN \'completed\' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(value,value,id,u.id).run();
+ await c.env.DB.prepare('INSERT INTO goal_progress_logs(id,user_id,goal_id,current_value,note) VALUES(?,?,?,?,?)').bind(logId,u.id,id,value,String(b.note||'').slice(0,2000)).run();
  return c.json({ok:true,logId,currentValue:value});
 });
 app.post('/api/year-planner',async(c)=>{
