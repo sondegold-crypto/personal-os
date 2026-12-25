@@ -702,13 +702,13 @@ app.post('/api/planning/proposals',async(c)=>{
   }
   failureStage='Suggestion validation';
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||!Array.isArray(parsed.suggestions))throw new Error('The AI returned JSON, but it did not include a suggestions array.');
-  const validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
+  const validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id)),validGoalIds=new Set((annualGoals.results||[]).map((x:any)=>x.id));
   const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,35).map((x:any)=>{
    const action=['reschedule','create_routine'].includes(x.action)?x.action:'create_task';
    const date=typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)&&x.plannedDate>=today?x.plannedDate:null;
    const taskId=validTasks.has(x.taskId)?x.taskId:null,relatedTaskId=validTasks.has(x.relatedTaskId)?x.relatedTaskId:null;
    const workspaceId=validWorkspaces.has(x.workspaceId)?x.workspaceId:(taskId?(taskRows.results||[]).find((t:any)=>t.id===taskId)?.workspace_id||null:relatedTaskId?(taskRows.results||[]).find((t:any)=>t.id===relatedTaskId)?.workspace_id||null:null);
-   return {id:crypto.randomUUID(),action,title:String(x.title||'').trim().slice(0,180),description:String(x.description||'').slice(0,500),taskId:action==='reschedule'?taskId:null,plannedDate:date,startTime:typeof x.startTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime)?x.startTime:null,endTime:typeof x.endTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime)?x.endTime:null,scheduledTime:typeof x.scheduledTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,frequency:['daily','weekly','monthly'].includes(x.frequency)?x.frequency:'weekly',weekdays:Array.isArray(x.weekdays)?x.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[],monthlyRule:typeof x.monthlyRule==='string'&&/^(date|first:[0-6]|second:[0-6]|third:[0-6]|fourth:[0-6]|last:[0-6])$/.test(x.monthlyRule)?x.monthlyRule:'date',priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId,relatedTaskId,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,240),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:false};
+   return {id:crypto.randomUUID(),action,title:String(x.title||'').trim().slice(0,180),description:String(x.description||'').slice(0,500),goalId:validGoalIds.has(x.goalId)?x.goalId:null,taskId:action==='reschedule'?taskId:null,plannedDate:date,startTime:typeof x.startTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime)?x.startTime:null,endTime:typeof x.endTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime)?x.endTime:null,scheduledTime:typeof x.scheduledTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,frequency:['daily','weekly','monthly'].includes(x.frequency)?x.frequency:'weekly',weekdays:Array.isArray(x.weekdays)?x.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[],monthlyRule:typeof x.monthlyRule==='string'&&/^(date|first:[0-6]|second:[0-6]|third:[0-6]|fourth:[0-6]|last:[0-6])$/.test(x.monthlyRule)?x.monthlyRule:'date',priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId,relatedTaskId,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,240),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:false};
   }).filter((x:any)=>x.title&&(x.action==='create_routine'?x.frequency!=='weekly'||x.weekdays.length>0:!!x.plannedDate)&&(x.action!=='reschedule'||!!x.taskId)&&(x.action!=='create_task'||x.title.length>=3));
   
   const taskById=new Map((taskRows.results||[]).map((t:any)=>[t.id,t]));
@@ -740,7 +740,7 @@ app.post('/api/planning/proposals',async(c)=>{
  }
 });
 app.post('/api/planning/implement',async(c)=>{
- const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureGoalTaskLinksSchema(c.env.DB);
  const b=await c.req.json<any>(),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved).slice(0,35):[];
  if(!items.length)return c.json({error:'Select at least one schedule suggestion.'},400);
  let updated=0,created=0,linked=0,skipped=0,routinesCreated=0;
@@ -770,6 +770,7 @@ app.post('/api/planning/implement',async(c)=>{
    const id=crypto.randomUUID();
    await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,start_time,end_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,wid,title,String(item.reason||'Preparation task suggested by schedule planner'),'not_started',priorities.includes(item.priority)?item.priority:'medium',date,item.startTime||null,item.endTime||null,item.durationMinutes||null).run();
    await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from approved schedule plan').run();created++;
+   if(item.goalId){const goal=await c.env.DB.prepare('SELECT id FROM goals WHERE id=? AND user_id=? AND status=\'active\'').bind(String(item.goalId),u.id).first();if(goal){await c.env.DB.prepare('INSERT OR IGNORE INTO goal_task_links(id,user_id,goal_id,task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,String(item.goalId),id).run();}}
    if(item.relatedTaskId){
     const main=await c.env.DB.prepare('SELECT id FROM tasks WHERE id=? AND user_id=?').bind(String(item.relatedTaskId),u.id).first();
     if(main){await c.env.DB.prepare('INSERT OR IGNORE INTO task_dependencies(id,user_id,task_id,depends_on_task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,String(item.relatedTaskId),id).run();linked++;}
