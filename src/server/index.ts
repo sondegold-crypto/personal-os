@@ -1184,4 +1184,4 @@ async function runPushScheduler(env:Env){try{await ensureLifePhasesSchema(env.DB
  }catch(error){return;}}
 
 app.all('*',(c)=>c.env.ASSETS.fetch(c.req.raw));
-export default app;
+export default {fetch:app.fetch,scheduled(_controller:any,env:Env,ctx:any){ctx.waitUntil(runPushScheduler(env));}};
