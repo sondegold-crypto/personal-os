@@ -402,3 +402,12 @@
 .sidebar:focus-within{scrollbar-color:#aeb9a6 transparent;}
 
 .week-plan-evidence{display:grid;gap:4px;margin-top:8px;padding:9px 11px;border-left:2px solid #cbd8c3;background:#f7f8f4;border-radius:0 7px 7px 0}.week-plan-evidence p{margin:0}.week-plan-evidence small{font-size:10px;color:#858d80;line-height:1.45}
+
+
+/* Keep every navigation section in the sidebar's scrollable content flow. */
+.sidebar{display:flex;flex-direction:column;align-items:stretch;overflow-y:auto;overflow-x:hidden;min-height:0;overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;scrollbar-gutter:stable}
+.sidebar-top,.sidebar>.nav-label,.sidebar>nav,.sidebar-bottom{flex:0 0 auto;min-height:max-content}
+.sidebar nav{display:grid;grid-auto-rows:minmax(39px,auto);gap:3px}
+.sidebar .nav-item{min-height:39px;height:auto;padding-top:9px;padding-bottom:9px;overflow-wrap:anywhere}
+.sidebar-bottom{margin-top:22px;padding-bottom:4px}
+@media(max-width:650px){.sidebar{height:100dvh;max-height:100dvh;padding-bottom:max(20px,env(safe-area-inset-bottom))}}
