@@ -331,7 +331,7 @@ app.post('/api/daylogs',async(c)=>{
     const statusMap:any={completed:'completed',in_progress:'in_progress',halfway:'halfway',waiting:'waiting',not_started:'not_started'};
     const date=(v:any)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:null;
     const ws=matchedTaskId?(taskRows.results||[]).find((t:any)=>t.id===matchedTaskId)?.workspace_id||null:(validWorkspaceIds.has(x.workspaceId)?x.workspaceId:null);
-    return {id:crypto.randomUUID(),action,text:String(x.text||x.title||'').slice(0,500),title:String(x.title||'').slice(0,180),matchedTaskId:action==='update_task'?matchedTaskId:null,status:statusMap[x.status]||null,plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),workspaceId:ws,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,300),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:true};
+    return {id:crypto.randomUUID(),action,text:String(x.text||x.title||'').slice(0,500),title:String(x.title||'').slice(0,180),matchedTaskId:action==='update_task'?matchedTaskId:null,status:statusMap[x.status]||null,plannedDate:date(x.plannedDate),hardDeadline:date(x.hardDeadline),workspaceId:ws,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,300),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:false};
    }).filter((x:any)=>x.text.length>0&&(x.action!=='update_task'||(!!x.matchedTaskId&&!!(x.status||x.plannedDate||x.hardDeadline)))&&(x.action!=='create_task'||x.title.length>=3));
    if(suggestions.length){analysisMode='ai';analysisSummary=String(parsed.summary||'Your log has been compared with existing tasks and routines.');}
   }catch{suggestions=[];}
