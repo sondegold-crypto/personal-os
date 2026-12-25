@@ -298,3 +298,17 @@
 .danger-button{color:#a33d35!important;border-color:#e5c5c1!important}
 .routine-card-actions{display:flex;flex-wrap:wrap;gap:8px}
 @media(max-width:650px){.calendar-cell{min-height:88px;padding-bottom:24px}.calendar-event{font-size:8px}.calendar-day-open{left:3px;font-size:8px}.calendar-day-detail-list{grid-template-columns:1fr}}
+
+
+/* Navigation drawer: consistent tablet and phone behaviour */
+@media(max-width:900px){
+ .app-shell{overflow-x:clip}
+ .sidebar{position:fixed;top:0;bottom:0;left:0;right:auto;width:min(300px,84vw);height:100dvh;overflow-y:auto;overscroll-behavior:contain;transform:translateX(-105%);transition:transform .24s ease;z-index:30;box-shadow:none}
+ .sidebar.open{transform:translateX(0);box-shadow:15px 0 40px #1d251d20}
+ .sidebar-backdrop{position:fixed;inset:0;width:100%;height:100%;padding:0;border:0;border-radius:0;background:#17201570;z-index:29;cursor:pointer}
+ .main-area{margin-left:0;min-width:0;width:100%}
+ .mobile-menu-button{display:grid;flex:none}
+ .close-menu{display:grid!important}
+ .page-content{min-width:0}
+}
+@media(min-width:901px){.sidebar-backdrop{display:none}}
