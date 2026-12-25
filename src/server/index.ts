@@ -408,7 +408,31 @@ app.post('/api/planning/proposals',async(c)=>{
    'Do not invent dates, deadlines, owners, times, recurrence days or IDs. If details are unclear, explain what is missing in summary. Avoid duplicates. Use only supplied task and workspace IDs. Return no more than 12 useful suggestions.',
    'Use observed work patterns only as limited evidence for flexible scheduling. Weekday values use Sunday=0 through Saturday=6. Sparse data is inconclusive. Never infer personality, health or motivation.'
   ].join(' ');
-  const aiOptions={temperature:0,max_tokens:6000,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}};
+  const plannerSchema={
+   type:'object',
+   properties:{
+    summary:{type:'string'},
+    suggestions:{type:'array',items:{
+     type:'object',
+     properties:{
+      action:{type:'string',enum:['reschedule','create_task','create_routine']},
+      title:{type:'string'},description:{type:'string'},
+      taskId:{type:['string','null']},relatedTaskId:{type:['string','null']},
+      plannedDate:{type:['string','null']},startTime:{type:['string','null']},endTime:{type:['string','null']},
+      scheduledTime:{type:['string','null']},durationMinutes:{type:['integer','null']},
+      frequency:{type:'string',enum:['daily','weekly','monthly']},
+      weekdays:{type:'array',items:{type:'integer',minimum:0,maximum:6}},
+      monthlyRule:{type:'string'},priority:{type:'string',enum:['low','medium','high','urgent']},
+      workspaceId:{type:['string','null']},reason:{type:'string'},sourceEvidence:{type:'string'},
+      confidence:{type:'string',enum:['high','medium','low']}
+     },
+     required:['action','title','description','taskId','relatedTaskId','plannedDate','startTime','endTime','scheduledTime','durationMinutes','frequency','weekdays','monthlyRule','priority','workspaceId','reason','sourceEvidence','confidence'],
+     additionalProperties:false
+    }}
+   },
+   required:['summary','suggestions'],additionalProperties:false
+  };
+  const aiOptions={temperature:0,max_tokens:6000,response_format:{type:'json_schema',json_schema:{name:'weekly_schedule_plan',strict:true,schema:plannerSchema}},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}};
   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:plannerSystemPrompt},{role:'user',content:prompt}],...aiOptions});
   failureStage='AI response parsing';
   let parsed:any;
