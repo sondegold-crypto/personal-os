@@ -24,7 +24,7 @@ function parseAIJson(value:any):any {
   if(Array.isArray(node)){for(const item of node)visit(item,depth+1);return;}
   if(typeof node!=='object')return;
   if(Array.isArray(node.suggestions)||Array.isArray(node.projects)||Array.isArray(node.tasks))return;
-  const preferred=['output_text','text','content','message','delta','choices','output','response','result','generated_text','reasoning_content','tool_calls','function','arguments'];
+  const preferred=['choices','output_text','text','content','message','delta','output','response','result','generated_text','tool_calls','function','arguments'];
   for(const key of preferred)if(node[key]!==undefined&&node[key]!==null)visit(node[key],depth+1);
   const ignored=new Set(['id','object','created','model','service_tier','usage','prompt_logprobs','prompt_token_ids','prompt_text','kv_transfer_params','ec_transfer_params','metrics','finish_reason','index']);
   for(const [key,child] of Object.entries(node))if(!preferred.includes(key)&&!ignored.has(key))visit(child,depth+1);
@@ -323,7 +323,7 @@ app.post('/api/daylogs',async(c)=>{
      'Use observedWorkPatterns only as light evidence when suggesting flexible follow-up timing. Weekday values use Sunday=0 through Saturday=6. Do not override explicit dates or infer sensitive personal traits. Sparse history is inconclusive.'
     ].join(' ')},
     {role:'user',content:prompt}
-   ],temperature:0.1,max_tokens:3500,response_format:{type:'json_object'}});
+   ],temperature:0.1,max_tokens:3500,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
    const parsed=parseAIJson(result),validIds=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaceIds=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
    suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,15).map((x:any)=>{
     const action=['update_task','create_task','context_note'].includes(x.action)?x.action:'context_note';
@@ -411,7 +411,7 @@ app.post('/api/planning/proposals',async(c)=>{
     'Use observedWorkPatterns as limited evidence about the user\'s actual habits. Weekday values in the data use JavaScript-style Sunday=0 through Saturday=6. Prefer days on which the user has consistently completed work when choosing flexible study or work blocks, but never override fixed commitments or deadlines. Treat sparse data as inconclusive. Do not infer personality, health, motivation or sensitive traits. Explain any schedule adjustment based on observed patterns.'
    ].join(' ')},
    {role:'user',content:prompt}
-  ],temperature:0.1,max_tokens:4500,response_format:{type:'json_object'}});
+  ],temperature:0.1,max_tokens:4500,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
   const parsed=parseAIJson(result),validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
   const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,35).map((x:any)=>{
    const action=['reschedule','create_routine'].includes(x.action)?x.action:'create_task';
@@ -582,14 +582,8 @@ app.post('/api/context/suggestions',async(c)=>{
    const prompt=JSON.stringify({lifeContext:source.slice(0,65000),existingItems:existingSnapshot});
    const messages=[{role:'system',content:systemPrompt},{role:'user',content:prompt}];
    const parseModelResult=(value:any)=>parseAIJson(value);
-   let modelResult:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages,temperature:0.1,max_tokens:6500,response_format:{type:'json_object'}});
-   let parsed:any;
-   try{parsed=parseModelResult(modelResult);}
-   catch(firstError){
-    console.warn('Context intelligence JSON mode retry:',String((firstError as any)?.message||firstError).slice(0,500));
-    modelResult=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages,temperature:0.1,max_tokens:6500});
-    parsed=parseModelResult(modelResult);
-   }
+   const modelResult:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages,temperature:0.1,max_tokens:6500,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
+   const parsed:any=parseModelResult(modelResult);
    const allowedWorkspaces=new Set((allWorkspaces.results||[]).map((x:any)=>String(x.name||'')));
    const cleanRoutineTitle=(value:string)=>{
     let title=String(value||'').trim().replace(/^(?:i want to|i need to|i should|i must|i plan to|my goal is to)\s+/i,'');
@@ -800,7 +794,7 @@ app.post('/api/life-setup/populate-saved-context',async(c)=>{
     'Create enough detail to represent the actual workload, ideally 30 to 65 useful tasks across all active areas. Avoid duplicates and generic filler. A task should describe one clear next action.',
     'JSON schema: {"summary":"...","projects":[{"workspace":"...","title":"...","description":"..."}],"tasks":[{"workspace":"...","title":"...","description":"...","priority":"low|medium|high|urgent","projectTitle":"...","plannedDate":null,"hardDeadline":null}],"routines":[{"workspace":"...","title":"...","description":"...","frequency":"daily|weekly|monthly","weekdays":[],"scheduledTime":null,"durationMinutes":null}]}'
    ].join(' ');
-   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify({lifeContext:source.slice(0,65000),availableWorkspaces:allowedAreas})}],temperature:0.1,max_tokens:9000,response_format:{type:'json_object'}});
+   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:prompt},{role:'user',content:JSON.stringify({lifeContext:source.slice(0,65000),availableWorkspaces:allowedAreas})}],temperature:0.1,max_tokens:9000,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
    const parsed=parseAIJson(result);
    const validWorkspace=(v:any)=>allowedAreas.find(name=>name.toLowerCase()===String(v||'').trim().toLowerCase())||'';
    const aiProjects=(Array.isArray(parsed.projects)?parsed.projects:[]).slice(0,12).map((x:any)=>[validWorkspace(x.workspace),String(x.title||'').trim().slice(0,180),String(x.description||'').slice(0,1200)]).filter((x:any)=>x[0]&&x[1].length>2);
