@@ -181,10 +181,10 @@ app.delete('/api/records/:id',async(c)=>{const u=await requireUser(c);if(!u)retu
 
 /* Personal Jotter, separate from tasks, context and DayLog */
 app.get('/api/jotter',async(c)=>{
- const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);const archiveFilter=c.req.query('archived')==='1'?'IS NOT NULL':'IS NULL';
  const [sections,notes]=await Promise.all([
-  c.env.DB.prepare('SELECT s.*,w.name AS workspace_name FROM jotter_sections s LEFT JOIN workspaces w ON w.id=s.workspace_id WHERE s.user_id=? ORDER BY COALESCE(w.name,\'\'),s.name').bind(u.id).all(),
-  c.env.DB.prepare('SELECT n.*,s.name AS section_name,s.workspace_id,w.name AS workspace_name FROM jotter_notes n LEFT JOIN jotter_sections s ON s.id=n.section_id LEFT JOIN workspaces w ON w.id=s.workspace_id WHERE n.user_id=? ORDER BY n.updated_at DESC').bind(u.id).all()
+  c.env.DB.prepare("SELECT s.*,w.name AS workspace_name FROM jotter_sections s LEFT JOIN workspaces w ON w.id=s.workspace_id WHERE s.user_id=? ORDER BY COALESCE(w.name,''),s.name").bind(u.id).all(),
+  c.env.DB.prepare("SELECT n.*,s.name AS section_name,s.workspace_id,w.name AS workspace_name FROM jotter_notes n LEFT JOIN jotter_sections s ON s.id=n.section_id LEFT JOIN workspaces w ON w.id=s.workspace_id WHERE n.user_id=? AND n.archived_at "+archiveFilter+" ORDER BY n.updated_at DESC").bind(u.id).all()
  ]);
  return c.json({sections:sections.results||[],notes:notes.results||[]});
 });
@@ -204,6 +204,8 @@ app.patch('/api/jotter/notes/:id',async(c)=>{
  const sets:string[]=[],values:any[]=[];if(b.title!==undefined){sets.push('title=?');values.push(String(b.title||'').trim().slice(0,180)||'Untitled note');}if(b.body!==undefined){sets.push('body=?');values.push(String(b.body||''));}if(b.sectionId!==undefined){const sectionId=b.sectionId||null;if(sectionId&&!await c.env.DB.prepare('SELECT id FROM jotter_sections WHERE id=? AND user_id=?').bind(sectionId,u.id).first())return c.json({error:'Section not found.'},404);sets.push('section_id=?');values.push(sectionId);}if(!sets.length)return c.json({error:'No changes supplied.'},400);
  sets.push('updated_at=CURRENT_TIMESTAMP');values.push(id,u.id);await c.env.DB.prepare('UPDATE jotter_notes SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...values).run();return c.json({ok:true});
 });
+app.patch('/api/jotter/notes/:id/archive',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);const r=await c.env.DB.prepare('UPDATE jotter_notes SET archived_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND archived_at IS NULL').bind(c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true,archived:true}):c.json({error:'Active note not found.'},404);});
+app.patch('/api/jotter/notes/:id/restore',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);const r=await c.env.DB.prepare('UPDATE jotter_notes SET archived_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND archived_at IS NOT NULL').bind(c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true,archived:false}):c.json({error:'Archived note not found.'},404);});
 app.delete('/api/jotter/notes/:id',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);await c.env.DB.prepare('DELETE FROM jotter_notes WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});
 });
@@ -276,6 +278,8 @@ async function ensureJotterSchema(db:any){
  await db.prepare("CREATE TABLE IF NOT EXISTS jotter_sections (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,name TEXT NOT NULL,workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,name,workspace_id))").run();
  await db.prepare("CREATE TABLE IF NOT EXISTS jotter_notes (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,section_id TEXT REFERENCES jotter_sections(id) ON DELETE SET NULL,title TEXT NOT NULL DEFAULT 'Untitled note',body TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS jotter_notes_user_updated_idx ON jotter_notes(user_id,updated_at DESC)").run();
+ const noteInfo=await db.prepare('PRAGMA table_info(jotter_notes)').all(),noteColumns=new Set((noteInfo.results||[]).map((x:any)=>String(x.name)));if(!noteColumns.has('archived_at'))await db.prepare('ALTER TABLE jotter_notes ADD COLUMN archived_at TEXT').run();
+ await db.prepare('CREATE INDEX IF NOT EXISTS jotter_notes_archive_idx ON jotter_notes(user_id,archived_at,updated_at DESC)').run();
 }
 
 async function ensureYearPlannerSchema(db:any){
