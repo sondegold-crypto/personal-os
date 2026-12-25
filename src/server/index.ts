@@ -398,23 +398,39 @@ app.post('/api/planning/proposals',async(c)=>{
  const prompt=JSON.stringify({today,timezone:'Africa/Lagos',planningWindowDays:7,userWeeklySummary:weeklySummary,savedLifeContext:(contextRows.results||[]).map((x:any)=>({...x,body:String(x.body||'').slice(0,650)})),existingTasks:taskRows.results||[],fixedRoutines:routineRows.results||[],workspaces:workspaceRows.results||[],observedWorkPatterns:behavior});
  let failureStage='AI request';
  try{
-  const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
-   {role:'system',content:[
-    'You are a careful personal schedule planner. Return only JSON with summary and suggestions.',
-    'Each suggestion action must be reschedule, create_task, or create_routine.',
-    'Task suggestions include title, plannedDate YYYY-MM-DD, startTime, endTime, durationMinutes, priority, workspaceId, relatedTaskId, reason, sourceEvidence and confidence.',
-    'Routine suggestions include title, description, frequency daily/weekly/monthly, weekdays as Monday=0 through Sunday=6 for weekly, monthlyRule as date or ordinal:weekday such as last:5, scheduledTime, durationMinutes, workspaceId, reason and sourceEvidence.',
-    'Use the user weekly summary as the main instruction for what they want to do and achieve. Read saved life context to understand their responsibilities.',
-    'Convert one-off actions into dated tasks. Convert clearly repeated activities into recurring routine suggestions. Do not create routines for one-off tasks.',
-    'If a weekday or frequency is unclear, explain what is missing in summary instead of inventing it.',
-    'Plan the next seven days from today using Africa/Lagos. Respect existing scheduled tasks and routines as unavailable blocks. Do not move fixed commitments or tasks with hard deadlines unless the user explicitly asks. Leave realistic breaks.',
-    'Prioritise deadlines and urgent work. Avoid duplicates against existing tasks and routines. Do not invent deadlines, owners, times or recurrence days. Return up to 18 useful suggestions. Use only supplied task and workspace IDs. Keep the JSON concise.',
-    'Use observedWorkPatterns as limited evidence about the user\'s actual habits. Weekday values in the data use JavaScript-style Sunday=0 through Saturday=6. Prefer days on which the user has consistently completed work when choosing flexible study or work blocks, but never override fixed commitments or deadlines. Treat sparse data as inconclusive. Do not infer personality, health, motivation or sensitive traits. Explain any schedule adjustment based on observed patterns.'
-   ].join(' ')},
-   {role:'user',content:prompt}
-  ],temperature:0.1,max_tokens:6000,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
+  const plannerSystemPrompt=[
+   'You are a careful personal schedule planner. Return one valid JSON object only, with summary and suggestions. No markdown or commentary.',
+   'Each suggestion action must be reschedule, create_task, or create_routine.',
+   'Task suggestions include title, plannedDate YYYY-MM-DD, startTime, endTime, durationMinutes, priority, workspaceId, relatedTaskId, reason, sourceEvidence and confidence.',
+   'Routine suggestions include title, description, frequency daily/weekly/monthly, weekdays as Monday=0 through Sunday=6 for weekly, monthlyRule as date or ordinal:weekday such as last:5, scheduledTime, durationMinutes, workspaceId, reason and sourceEvidence.',
+   'Use the user weekly summary as the main instruction. Use saved context to understand responsibilities. Convert one-off actions into dated tasks and clearly repeated activities into routines. Never turn a one-off task into a routine.',
+   'Plan seven days from today in Africa/Lagos. Respect fixed routines, scheduled tasks and hard deadlines. Do not move fixed commitments or tasks with hard deadlines unless explicitly asked. Leave realistic breaks.',
+   'Do not invent dates, deadlines, owners, times, recurrence days or IDs. If details are unclear, explain what is missing in summary. Avoid duplicates. Use only supplied task and workspace IDs. Return no more than 12 useful suggestions.',
+   'Use observed work patterns only as limited evidence for flexible scheduling. Weekday values use Sunday=0 through Saturday=6. Sparse data is inconclusive. Never infer personality, health or motivation.'
+  ].join(' ');
+  const aiOptions={temperature:0,max_tokens:6000,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}};
+  const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:plannerSystemPrompt},{role:'user',content:prompt}],...aiOptions});
   failureStage='AI response parsing';
-  const parsed=parseAIJson(result);
+  let parsed:any;
+  try{
+   parsed=parseAIJson(result);
+  }catch(firstParseError){
+   // A malformed first response should not end planning. Retry once with a smaller,
+   // focused payload so long saved context cannot crowd out the structured response.
+   failureStage='AI response recovery';
+   const compactPrompt=JSON.stringify({
+    today,timezone:'Africa/Lagos',planningWindowDays:7,userWeeklySummary:weeklySummary,
+    savedLifeContext:(contextRows.results||[]).slice(0,12).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,350),workspace_id:x.workspace_id})),
+    existingTasks:(taskRows.results||[]).slice(0,50).map((x:any)=>({id:x.id,title:x.title,status:x.status,planned_date:x.planned_date,hard_deadline:x.hard_deadline,start_time:x.start_time,end_time:x.end_time,duration_minutes:x.duration_minutes,workspace_id:x.workspace_id,priority:x.priority})),
+    fixedRoutines:(routineRows.results||[]).map((x:any)=>({title:x.title,frequency:x.frequency,weekdays:x.weekdays,scheduled_time:x.scheduled_time,duration_minutes:x.duration_minutes,workspace_id:x.workspace_id})),
+    workspaces:workspaceRows.results||[],observedWorkPatterns:behavior
+   });
+   const retrySystemPrompt=plannerSystemPrompt+' Keep the response especially concise. Return at most 10 suggestions. Every key and string must be valid JSON. Do not insert line breaks or spaces inside words.';
+   const retryResult:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[{role:'system',content:retrySystemPrompt},{role:'user',content:compactPrompt}],...aiOptions});
+   try{parsed=parseAIJson(retryResult);}catch(secondParseError){
+    throw new Error('The AI returned invalid structured data twice. First attempt: '+String((firstParseError as any)?.message||firstParseError).slice(0,220)+' Retry: '+String((secondParseError as any)?.message||secondParseError).slice(0,220));
+   }
+  }
   failureStage='Suggestion validation';
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||!Array.isArray(parsed.suggestions))throw new Error('The AI returned JSON, but it did not include a suggestions array.');
   const validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id));
