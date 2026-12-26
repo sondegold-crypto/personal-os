@@ -172,7 +172,12 @@ app.patch('/api/workspaces/:id',async(c)=>{
 });
 app.delete('/api/workspaces/:id',async(c)=>{
   const user=await requireUser(c);if(!user)return c.json({error:'Unauthorized'},401);
-  await c.env.DB.prepare('DELETE FROM workspaces WHERE id=? AND user_id=?').bind(c.req.param('id'),user.id).run();return c.json({ok:true});
+  const id=c.req.param('id'),workspace=await c.env.DB.prepare('SELECT id FROM workspaces WHERE id=? AND user_id=?').bind(id,user.id).first();
+  if(!workspace)return c.json({error:'Workspace not found.'},404);
+  await c.env.DB.prepare('UPDATE tasks SET category_id=NULL WHERE user_id=? AND category_id IN (SELECT id FROM workspace_categories WHERE workspace_id=? AND user_id=?)').bind(user.id,id,user.id).run();
+  await c.env.DB.prepare('UPDATE routines SET category_id=NULL WHERE user_id=? AND category_id IN (SELECT id FROM workspace_categories WHERE workspace_id=? AND user_id=?)').bind(user.id,id,user.id).run();
+  await c.env.DB.prepare('DELETE FROM workspaces WHERE id=? AND user_id=?').bind(id,user.id).run();
+  return c.json({ok:true});
 });
 
 // Workspace categories
