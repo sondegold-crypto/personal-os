@@ -545,7 +545,7 @@ app.patch('/api/tasks/:id',async(c)=>{
      if (nextDate) {
        const exists = await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND template_id=? AND planned_date=?').bind(u.id,rootId,nextDate).first();
        if (!exists) await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,hard_deadline,category_id,project_id,start_time,end_time,duration_minutes,recurrence_frequency,recurrence_interval,recurrence_days,recurrence_end,reminder_minutes,notes,occurrence_date,template_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-         .bind(crypto.randomUUID(),u.id,root.workspace_id,root.title,root.details,'not_started',root.priority,nextDate,root.hard_deadline,root.category_id,root.project_id,root.start_time,root.end_time,root.duration_minutes,root.recurrence_frequency,root.recurrence_interval,root.recurrence_days,root.recurrence_end,root.reminder_minutes,root.notes,nextDate,rootId).run();
+         .bind(crypto.randomUUID(),u.id,root.workspace_id,root.title,root.details,'not_started',root.priority,nextDate,null,root.category_id,root.project_id,root.start_time,root.end_time,root.duration_minutes,root.recurrence_frequency,root.recurrence_interval,root.recurrence_days,root.recurrence_end,root.reminder_minutes,root.notes,nextDate,rootId).run();
      }
    }
  }
@@ -585,7 +585,26 @@ app.post('/api/push/test',async(c)=>{const u=await requireUser(c);if(!u)return c
 
 // Notification preferences are saved now. Delivery providers and scheduled dispatch are a separate integration stage.
 app.get('/api/notification-preferences',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);let row=await c.env.DB.prepare('SELECT * FROM notification_preferences WHERE user_id=?').bind(u.id).first();if(!row){await c.env.DB.prepare('INSERT INTO notification_preferences(user_id) VALUES(?)').bind(u.id).run();row=await c.env.DB.prepare('SELECT * FROM notification_preferences WHERE user_id=?').bind(u.id).first();}return c.json({preferences:row});});
-app.put('/api/notification-preferences',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const fields:{[k:string]:string}={timezone:'timezone',dailyScheduleTime:'daily_schedule_time',pushEnabled:'push_enabled',emailEnabled:'email_enabled',whatsappEnabled:'whatsapp_enabled',dailyScheduleEnabled:'daily_schedule_enabled',quietHoursEnabled:'quiet_hours_enabled',quietStart:'quiet_start',quietEnd:'quiet_end',defaultReminderMinutes:'default_reminder_minutes'};const sets:string[]=[];const vals:unknown[]=[];for(const [k,col] of Object.entries(fields)){if(b[k]!==undefined){sets.push(col+'=?');vals.push(typeof b[k]==='boolean'?(b[k]?1:0):b[k]);}}if(!sets.length)return c.json({error:'No changes'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(u.id);await c.env.DB.prepare(`INSERT INTO notification_preferences(user_id) VALUES(?) ON CONFLICT(user_id) DO NOTHING`).bind(u.id).run();await c.env.DB.prepare(`UPDATE notification_preferences SET ${sets.join(',')} WHERE user_id=?`).bind(...vals).run();return c.json({ok:true});});
+app.put('/api/notification-preferences',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const b=await c.req.json<any>(),sets:string[]=[],vals:unknown[]=[];
+ const timeFields:{[k:string]:string}={dailyScheduleTime:'daily_schedule_time',quietStart:'quiet_start',quietEnd:'quiet_end'};
+ const booleanFields:{[k:string]:string}={pushEnabled:'push_enabled',emailEnabled:'email_enabled',whatsappEnabled:'whatsapp_enabled',dailyScheduleEnabled:'daily_schedule_enabled',quietHoursEnabled:'quiet_hours_enabled'};
+ if(b.timezone!==undefined){
+  const timezone=String(b.timezone||'').trim();
+  if(!timezone||timezone.length>100)return c.json({error:'Choose a valid time zone.'},400);
+  try{new Intl.DateTimeFormat('en-US',{timeZone:timezone}).format(new Date());}catch{return c.json({error:'Choose a valid time zone.'},400);}
+  sets.push('timezone=?');vals.push(timezone);
+ }
+ for(const [key,column] of Object.entries(timeFields)){if(b[key]!==undefined){const value=String(b[key]||'');if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(value))return c.json({error:'Enter notification times in HH:MM format.'},400);sets.push(column+'=?');vals.push(value);}}
+ for(const [key,column] of Object.entries(booleanFields)){if(b[key]!==undefined){if(typeof b[key]!=='boolean')return c.json({error:'Notification switches must be true or false.'},400);sets.push(column+'=?');vals.push(b[key]?1:0);}}
+ if(b.defaultReminderMinutes!==undefined){const minutes=Number(b.defaultReminderMinutes);if(!Number.isInteger(minutes)||minutes<0||minutes>1440)return c.json({error:'Default reminder must be between 0 and 1,440 minutes.'},400);sets.push('default_reminder_minutes=?');vals.push(minutes);}
+ if(!sets.length)return c.json({error:'No valid notification changes supplied.'},400);
+ sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(u.id);
+ await c.env.DB.prepare('INSERT INTO notification_preferences(user_id) VALUES(?) ON CONFLICT(user_id) DO NOTHING').bind(u.id).run();
+ await c.env.DB.prepare('UPDATE notification_preferences SET '+sets.join(',')+' WHERE user_id=?').bind(...vals).run();
+ return c.json({ok:true});
+});
 
 app.post('/api/daylogs',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureLifePhasesSchema(c.env.DB);
