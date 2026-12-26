@@ -97,13 +97,32 @@ function nextOccurrence(task: any): string | null {
 app.get('/api/health', async (c) => {
   const secretConfigured = typeof c.env.BETTER_AUTH_SECRET === 'string' && c.env.BETTER_AUTH_SECRET.length >= 32;
   try {
+    // Feature tables are created by idempotent schema helpers as features are used.
+    // Run them here so health reflects the complete application schema, not only core migrations.
+    await Promise.all([
+      ensureLifePhasesSchema(c.env.DB),
+      ensureJotterSchema(c.env.DB),
+      ensureYearPlannerSchema(c.env.DB),
+      ensureGoalTaskLinksSchema(c.env.DB),
+      ensureTaskTimeSchema(c.env.DB),
+      ensurePushSchema(c.env.DB)
+    ]);
     const { results } = await c.env.DB.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
     const tables = results.map((r) => String(r.name));
-    const required = ['user','session','account','verification','workspaces','tasks','daylogs','workspace_categories','workspace_sections','workspace_records','projects','task_subtasks','task_dependencies','task_history','routines','routine_logs','notification_preferences','context_entries'];
+    const required = [
+      'user','session','account','verification','workspaces','tasks','daylogs',
+      'workspace_categories','workspace_sections','workspace_records','projects',
+      'task_subtasks','task_dependencies','task_history','routines','routine_logs',
+      'notification_preferences','notification_subscriptions','context_entries',
+      'life_phases','activity_pauses','jotter_sections','jotter_notes','year_plans',
+      'planning_reviews','planning_review_messages','goal_progress_logs',
+      'goal_task_links','goal_project_links','goal_routine_links','task_time_entries',
+      'push_vapid_keys','push_delivery_log'
+    ];
     const missingTables = required.filter((name) => !tables.includes(name));
     return c.json({ok:secretConfigured && missingTables.length===0,secretConfigured,databaseConnected:true,missingTables});
   } catch {
-    return c.json({ok:false,secretConfigured,databaseConnected:false,missingTables:['database check failed']},503);
+    return c.json({ok:false,secretConfigured,databaseConnected:false,missingTables:['database or feature schema check failed']},503);
   }
 });
 app.on(['GET','POST'],'/api/auth/*',(c)=>
