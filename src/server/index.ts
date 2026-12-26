@@ -596,7 +596,7 @@ app.put('/api/notification-preferences',async(c)=>{
   try{new Intl.DateTimeFormat('en-US',{timeZone:timezone}).format(new Date());}catch{return c.json({error:'Choose a valid time zone.'},400);}
   sets.push('timezone=?');vals.push(timezone);
  }
- for(const [key,column] of Object.entries(timeFields)){if(b[key]!==undefined){const value=String(b[key]||'');if(!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(value))return c.json({error:'Enter notification times in HH:MM format.'},400);sets.push(column+'=?');vals.push(value);}}
+ for(const [key,column] of Object.entries(timeFields)){if(b[key]!==undefined){const value=String(b[key]||'');if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))return c.json({error:'Enter notification times in HH:MM format.'},400);sets.push(column+'=?');vals.push(value);}}
  for(const [key,column] of Object.entries(booleanFields)){if(b[key]!==undefined){if(typeof b[key]!=='boolean')return c.json({error:'Notification switches must be true or false.'},400);sets.push(column+'=?');vals.push(b[key]?1:0);}}
  if(b.defaultReminderMinutes!==undefined){const minutes=Number(b.defaultReminderMinutes);if(!Number.isInteger(minutes)||minutes<0||minutes>1440)return c.json({error:'Default reminder must be between 0 and 1,440 minutes.'},400);sets.push('default_reminder_minutes=?');vals.push(minutes);}
  if(!sets.length)return c.json({error:'No valid notification changes supplied.'},400);
