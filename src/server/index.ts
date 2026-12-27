@@ -913,6 +913,14 @@ app.post('/api/planning/implement',async(c)=>{
   return toMinutes(end)>toMinutes(start);
  };
  const today=lagosDate(),weekEnd=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+6)).toISOString().slice(0,10);
+ const dailyHours=Array.isArray(b.dailyHours)?Array.from({length:7},(_,i)=>{const v=b.dailyHours[i];return v===null||v===undefined||v===''?null:Number(v);}):Array(7).fill(null);
+ if(dailyHours.some((v:number|null)=>v!==null&&(!Number.isFinite(v)||v<0||v>24)))return c.json({error:'Daily time limits must be between 0 and 24 hours.'},400);
+ const [capacityTasks,capacityRoutines]=await Promise.all([
+  c.env.DB.prepare("SELECT id,title,planned_date,duration_minutes,start_time,end_time,status FROM tasks t WHERE user_id=? AND planned_date>=? AND planned_date<=? AND status NOT IN ('completed','cancelled') AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=t.user_id AND ap.activity_type='task' AND ap.activity_id=t.id AND ap.resumed_at IS NULL AND ap.pause_until>=?)").bind(u.id,today,weekEnd,today).all(),
+  c.env.DB.prepare("SELECT r.* FROM routines r WHERE user_id=? AND active=1 AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=r.user_id AND ap.activity_type='routine' AND ap.activity_id=r.id AND ap.resumed_at IS NULL AND ap.pause_until>=?)").bind(u.id,today).all()
+ ]);
+ const dailyUsedMinutes=new Map<string,number>();
+ for(let offset=0;offset<7;offset++){const date=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)).toISOString().slice(0,10);let minutes=(capacityTasks.results||[]).filter((t:any)=>t.planned_date===date).reduce((sum:number,t:any)=>sum+(Number(t.duration_minutes)||((t.start_time&&t.end_time)?Math.max(0,clockMinutes(t.end_time)-clockMinutes(t.start_time)):0)),0);minutes+=(capacityRoutines.results||[]).reduce((sum:number,r:any)=>sum+(routineOccursForPush(r,date)?Number(r.duration_minutes)||0:0),0);dailyUsedMinutes.set(date,minutes);}
  const clockMinutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3,5));
  const clockText=(v:number)=>String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0');
  const assertSlotFree=async(date:string,start:string,end:string,excludeTaskId:string|null=null)=>{
@@ -952,10 +960,14 @@ app.post('/api/planning/implement',async(c)=>{
     const routineId=crypto.randomUUID();
     const statements=[c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(routineId,u.id,workspaceId,title,String(item.description||item.reason||'Created from weekly plan').slice(0,3000),frequency,1,weekdays,today,item.scheduledTime||null,duration,10)];
     if(goalId)statements.push(c.env.DB.prepare('INSERT OR IGNORE INTO goal_routine_links(id,user_id,goal_id,routine_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,goalId,routineId));
-    await c.env.DB.batch(statements);routinesCreated++;continue;
+    for(let offset=0;offset<7;offset++){const occurrenceDate=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)).toISOString().slice(0,10),weekday=(new Date(occurrenceDate+'T12:00:00Z').getUTCDay()+6)%7,budget=dailyHours[weekday];if(budget===null||!routineOccursForPush({title,description:String(item.description||''),frequency,weekdays,start_date:today,interval_value:1},occurrenceDate))continue;const current=dailyUsedMinutes.get(occurrenceDate)||0,allowed=Math.max(0,budget*60-current)*0.8;if(current+Number(duration||0)>budget*60||Number(duration||0)>allowed)throw new Error('This recurring routine exceeds the daily planning allowance on '+occurrenceDate+'.');}
+    await c.env.DB.batch(statements);for(let offset=0;offset<7;offset++){const occurrenceDate=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)).toISOString().slice(0,10);if(routineOccursForPush({title,description:String(item.description||''),frequency,weekdays,start_date:today,interval_value:1},occurrenceDate))dailyUsedMinutes.set(occurrenceDate,(dailyUsedMinutes.get(occurrenceDate)||0)+Number(duration||0));}routinesCreated++;continue;
    }
    const date=typeof item.plannedDate==='string'&&isValidDateOnly(item.plannedDate)?item.plannedDate:null;
    if(!date||date<today||date>weekEnd)throw new Error('Choose a date within the current seven-day planning window.');
+   const targetWeekday=(new Date(date+'T12:00:00Z').getUTCDay()+6)%7,targetBudget=dailyHours[targetWeekday];
+   const proposedMinutes=duration??((item.startTime&&item.endTime)?Math.max(0,clockMinutes(item.endTime)-clockMinutes(item.startTime)):0);
+   if(item.action!=='create_routine'&&targetBudget!==null){let currentMinutes=dailyUsedMinutes.get(date)||0;if(item.action==='reschedule'){const original=(capacityTasks.results||[]).find((t:any)=>t.id===String(item.taskId||''));if(original?.planned_date===date)currentMinutes-=Number(original.duration_minutes)||((original.start_time&&original.end_time)?Math.max(0,clockMinutes(original.end_time)-clockMinutes(original.start_time)):0);}const allowed=Math.max(0,targetBudget*60-currentMinutes)*0.8;if(currentMinutes+proposedMinutes>targetBudget*60||proposedMinutes>allowed)throw new Error('This item exceeds the remaining daily planning allowance for '+date+'.');}
    if(item.action==='reschedule'){
     const taskId=String(item.taskId||'');
     const old=await c.env.DB.prepare("SELECT * FROM tasks WHERE id=? AND user_id=? AND status NOT IN ('completed','cancelled')").bind(taskId,u.id).first<any>();
@@ -974,7 +986,7 @@ app.post('/api/planning/implement',async(c)=>{
     if(item.endTime!==undefined){sets.push('end_time=?');vals.push(item.endTime||null);}
     vals.push(old.id,u.id);
     statements.push(c.env.DB.prepare('UPDATE tasks SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals));
-    await c.env.DB.batch(statements);updated++;continue;
+    await c.env.DB.batch(statements);if(old.planned_date&&old.planned_date!==date){const oldMinutes=Number(old.duration_minutes)||((old.start_time&&old.end_time)?Math.max(0,clockMinutes(old.end_time)-clockMinutes(old.start_time)):0);dailyUsedMinutes.set(old.planned_date,Math.max(0,(dailyUsedMinutes.get(old.planned_date)||0)-oldMinutes));}dailyUsedMinutes.set(date,(dailyUsedMinutes.get(date)||0)+proposedMinutes);updated++;continue;
    }
    if(title.length<3)throw new Error('Task titles must contain at least three characters.');
    const dup=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND lower(title)=lower(?) AND planned_date=? LIMIT 1').bind(u.id,title,date).first();if(dup){skipped++;continue;}
@@ -990,7 +1002,7 @@ app.post('/api/planning/implement',async(c)=>{
     if(main)dependencyToLink=relatedId;
    }
    if(dependencyToLink)statements.push(c.env.DB.prepare('INSERT OR IGNORE INTO task_dependencies(id,user_id,task_id,depends_on_task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,dependencyToLink,id));
-   await c.env.DB.batch(statements);created++;if(dependencyToLink)linked++;
+   await c.env.DB.batch(statements);dailyUsedMinutes.set(date,(dailyUsedMinutes.get(date)||0)+proposedMinutes);created++;if(dependencyToLink)linked++;
   }catch(e:any){errors.push({id:itemId,title:String(item.title||'').slice(0,100),message:String(e?.message||'This item could not be applied.').slice(0,240)});}
  }
  return c.json({ok:errors.length===0,updated,created,linked,skipped,routinesCreated,errors,processed:items.length});
