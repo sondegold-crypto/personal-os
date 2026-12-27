@@ -139,7 +139,7 @@ app.get('/api/health', async (c) => {
       'workspace_categories','workspace_sections','workspace_records','projects',
       'task_subtasks','task_dependencies','task_history','routines','routine_logs',
       'notification_preferences','notification_subscriptions','context_entries',
-      'life_phases','activity_pauses','jotter_sections','jotter_notes','year_plans',
+      'life_phases','activity_pauses','jotter_sections','jotter_notes','thoughts','thought_updates','thought_links','year_plans',
       'planning_reviews','planning_review_messages','goal_progress_logs',
       'goal_task_links','goal_project_links','goal_routine_links','task_time_entries',
       'push_vapid_keys','push_delivery_log'
