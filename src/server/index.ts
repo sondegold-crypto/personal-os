@@ -1182,6 +1182,22 @@ app.post('/api/planning/implement',async(c)=>{
  return c.json({ok:errors.length===0,updated,created,linked,skipped,routinesCreated,errors,processed:items.length});
 });
 
+
+app.get('/api/workspaces/:id/insights',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.param('id');if(!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
+ await ensureWorkspaceRecordMetadataSchema(c.env.DB);await ensureThoughtLibrarySchema(c.env.DB);
+ const [tasks,projects,events,decisions,thoughts,updates]=await Promise.all([
+  c.env.DB.prepare("SELECT id,title,status,planned_date,hard_deadline,priority FROM tasks WHERE user_id=? AND workspace_id=? AND status NOT IN ('completed','cancelled') ORDER BY COALESCE(planned_date,hard_deadline,'9999-12-31') LIMIT 100").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT id,title,status,target_date,created_at FROM projects WHERE user_id=? AND workspace_id=? ORDER BY CASE WHEN target_date IS NULL THEN 1 ELSE 0 END,target_date LIMIT 100").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT id,title,event_date,start_time,location,status,created_at FROM workspace_records WHERE user_id=? AND workspace_id=? AND record_type='event' ORDER BY CASE WHEN event_date IS NULL THEN 1 ELSE 0 END,event_date LIMIT 100").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT id,title,created_at FROM workspace_records WHERE user_id=? AND workspace_id=? AND record_type='decision' ORDER BY created_at DESC LIMIT 100").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT id,title,entry_type,stage,updated_at FROM thoughts WHERE user_id=? AND workspace_id=? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 8").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT u.id,u.update_type,u.body,u.created_at,t.id AS thought_id,t.title FROM thought_updates u JOIN thoughts t ON t.id=u.thought_id WHERE u.user_id=? AND t.workspace_id=? ORDER BY u.created_at DESC LIMIT 8").bind(u.id,wid).all()
+ ]);
+ return c.json({tasks:tasks.results||[],projects:projects.results||[],events:events.results||[],decisions:decisions.results||[],thoughts:thoughts.results||[],updates:updates.results||[]});
+});
+
 app.get('/api/activity',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const wid=c.req.query('workspaceId');if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
