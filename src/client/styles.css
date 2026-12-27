@@ -776,7 +776,7 @@ body{background:var(--os-paper)}
 .workspace-insight-group{padding:18px 20px;border:1px solid var(--border,#E9E7DF);border-radius:16px;background:var(--panel,#fff)}
 .workspace-insight-group-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px}
 .workspace-insight-group-head h3{margin:4px 0 0;font-size:17px}
-.insight-count{min-width:27px;height:27px;border-radius:50%;display:grid;place-items:center;background:#F3EBDD;color:#725D3C;font-size:12px;font-weight:700}
+.insight-count{min-width:27px;height:27px;padding:0 8px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;background:#F3EBDD;color:#725D3C;font-size:11px;font-weight:700}
 .workspace-insight-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 0;border-top:1px solid #EFEEE9}
 .workspace-insight-row>div{min-width:0;display:grid;gap:4px}
 .workspace-insight-row strong{font-size:13px;color:var(--text,#343A32)}
