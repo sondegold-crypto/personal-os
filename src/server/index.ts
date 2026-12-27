@@ -861,7 +861,7 @@ app.post('/api/daylogs',async(c)=>{
   c.env.DB.prepare("SELECT strftime('%w',created_at,'+1 hour') AS weekday,COUNT(*) AS total FROM task_history WHERE user_id=? AND action='status_changed' AND new_value='completed' AND created_at>=datetime(?,'-1 hour') GROUP BY strftime('%w',created_at,'+1 hour')").bind(u.id,lagosDate(-90)).all(),
   c.env.DB.prepare("SELECT strftime('%w',log_date) AS weekday,COUNT(*) AS total FROM routine_logs WHERE user_id=? AND status='completed' AND log_date>=? GROUP BY strftime('%w',log_date)").bind(u.id,lagosDate(-90)).all()
  ]);
- let suggestions:any[]=[],analysisMode='rules',analysisSummary='Basic review created. AI analysis was not available.';
+ let suggestions:any[]=[],autoCompleted:string[]=[],analysisMode='rules',analysisSummary='Basic review created. AI analysis was not available.';
  if(c.env.AI){
   try{
    const observedWorkPatterns={windowDays:90,completedTasksByWeekday:completionRows.results||[],completedRoutinesByWeekday:routineHistoryRows.results||[]};
@@ -897,7 +897,7 @@ app.post('/api/daylogs',async(c)=>{
    });
     if(suggestions.length){analysisMode='ai';analysisSummary=String(parsed.summary||'Your log has been compared with existing tasks and routines.');}
 
-   const autoCompleted:string[]=[];
+   autoCompleted=[];
    for(const item of suggestions){
     if(item.action!=='update_task'||item.status!=='completed'||item.confidence!=='high'||!item.matchedTaskId)continue;
     const task=(taskRows.results||[]).find((x:any)=>x.id===item.matchedTaskId);if(!task||task.status==='completed'||task.recurrence_frequency)continue;
