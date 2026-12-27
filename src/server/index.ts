@@ -881,44 +881,66 @@ app.post('/api/planning/proposals',async(c)=>{
  }
 });
 app.post('/api/planning/implement',async(c)=>{
- const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureGoalTaskLinksSchema(c.env.DB);
- const b=await c.req.json<any>(),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved).slice(0,35):[];
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureGoalTaskLinksSchema(c.env.DB);await ensureLifePhasesSchema(c.env.DB);
+ const b=await c.req.json<any>().catch(()=>({})),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved).slice(0,35):[];
  if(!items.length)return c.json({error:'Select at least one schedule suggestion.'},400);
  let updated=0,created=0,linked=0,skipped=0,routinesCreated=0;
- for(const item of items){
-  const date=typeof item.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.plannedDate)?item.plannedDate:null;
-  if(item.action==='create_routine'){
-   const title=String(item.title||'').trim(),frequency=['daily','weekly','monthly'].includes(item.frequency)?item.frequency:'weekly',days=Array.isArray(item.weekdays)?item.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[];
-   if(!title||(frequency==='weekly'&&!days.length)){skipped++;continue;}
-   if(item.workspaceId&&!await ownsWorkspace(c,u.id,String(item.workspaceId))){skipped++;continue;}
-   const dup=await c.env.DB.prepare('SELECT id FROM routines WHERE user_id=? AND lower(title)=lower(?) AND active=1 LIMIT 1').bind(u.id,title).first();if(dup){skipped++;continue;}
-   const weekdays=frequency==='monthly'?JSON.stringify({monthlyRule:item.monthlyRule||'date'}):JSON.stringify(frequency==='weekly'?days:[]);
-   const routineId=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(routineId,u.id,item.workspaceId||null,title,String(item.description||item.reason||'Created from weekly plan'),frequency,1,weekdays,lagosDate(),item.scheduledTime||null,item.durationMinutes||null,10).run();if(item.goalId){const goal=await c.env.DB.prepare("SELECT id FROM goals WHERE id=? AND user_id=? AND status='active'").bind(String(item.goalId),u.id).first();if(goal){await c.env.DB.prepare('INSERT OR IGNORE INTO goal_routine_links(id,user_id,goal_id,routine_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,String(item.goalId),routineId).run();}}routinesCreated++;continue;
-  }
-  if(!date){skipped++;continue;}
-  if(item.action==='reschedule'){
-   const old=await c.env.DB.prepare('SELECT * FROM tasks WHERE id=? AND user_id=?').bind(String(item.taskId||''),u.id).first<any>();
-   if(!old){skipped++;continue;}
-   const sets=['planned_date=?','updated_at=CURRENT_TIMESTAMP'],vals:any[]=[date];
-   if(item.startTime!==undefined) {sets.push('start_time=?');vals.push(item.startTime||null);}
-   if(item.endTime!==undefined) {sets.push('end_time=?');vals.push(item.endTime||null);}
-   if(old.planned_date!==date)await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'rescheduled',old.planned_date||'',date,String(item.reason||'Approved schedule plan')).run();
-   vals.push(old.id,u.id);await c.env.DB.prepare('UPDATE tasks SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();updated++;
-  }else if(item.action==='create_task'){
-   const title=String(item.title||'').trim();if(title.length<3){skipped++;continue;}
+ const errors:any[]=[];
+ const validTime=(v:any)=>v===null||v===undefined||v===''||(/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(v)));
+ const today=lagosDate();
+ for(let index=0;index<items.length;index++){
+  const item=items[index],itemId=String(item.id||index);
+  try{
+   if(!['create_task','create_routine','reschedule'].includes(item.action))throw new Error('Unknown schedule action.');
+   const title=String(item.title||'').trim();
+   if(!title||title.length>240)throw new Error('Add a title between 1 and 240 characters.');
+   if(!validTime(item.startTime)||!validTime(item.endTime)||!validTime(item.scheduledTime))throw new Error('A time must use 24-hour HH:MM format.');
+   const duration=item.durationMinutes===null||item.durationMinutes===undefined?null:Number(item.durationMinutes);
+   if(duration!==null&&(!Number.isInteger(duration)||duration<5||duration>600))throw new Error('Duration must be between 5 and 600 minutes.');
+   let workspaceId=item.workspaceId?String(item.workspaceId):null;
+   if(workspaceId&&!await ownsWorkspace(c,u.id,workspaceId))throw new Error('The selected workspace is no longer available.');
+   let goalId=item.goalId?String(item.goalId):null;
+   if(goalId){const goal=await c.env.DB.prepare("SELECT id FROM goals WHERE id=? AND user_id=? AND status='active'").bind(goalId,u.id).first();if(!goal)throw new Error('The linked goal is no longer available.');}
+   if(item.action==='create_routine'){
+    const frequency=['daily','weekly','monthly'].includes(item.frequency)?item.frequency:null;
+    const days=Array.isArray(item.weekdays)?item.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[];
+    if(!frequency)throw new Error('Choose a valid routine frequency.');
+    if(frequency==='weekly'&&!days.length)throw new Error('Choose at least one weekday for a weekly routine.');
+    if(frequency==='monthly'&&item.monthlyRule&&!/^(date|first:[0-6]|second:[0-6]|third:[0-6]|fourth:[0-6]|last:[0-6])$/.test(String(item.monthlyRule)))throw new Error('The monthly recurrence rule is invalid.');
+    const dup=await c.env.DB.prepare('SELECT id FROM routines WHERE user_id=? AND lower(title)=lower(?) AND active=1 LIMIT 1').bind(u.id,title).first();if(dup){skipped++;continue;}
+    const weekdays=frequency==='monthly'?JSON.stringify({monthlyRule:item.monthlyRule||'date'}):JSON.stringify(frequency==='weekly'?days:[]);
+    const routineId=crypto.randomUUID();
+    await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(routineId,u.id,workspaceId,title,String(item.description||item.reason||'Created from weekly plan').slice(0,3000),frequency,1,weekdays,today,item.scheduledTime||null,duration,10).run();
+    if(goalId)await c.env.DB.prepare('INSERT OR IGNORE INTO goal_routine_links(id,user_id,goal_id,routine_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,goalId,routineId).run();
+    routinesCreated++;continue;
+   }
+   const date=typeof item.plannedDate==='string'&&isValidDateOnly(item.plannedDate)?item.plannedDate:null;
+   if(!date||date<today)throw new Error('Choose a valid date today or later.');
+   if(item.action==='reschedule'){
+    const taskId=String(item.taskId||'');
+    const old=await c.env.DB.prepare("SELECT * FROM tasks WHERE id=? AND user_id=? AND status NOT IN ('completed','cancelled')").bind(taskId,u.id).first<any>();
+    if(!old)throw new Error('The task is no longer active or could not be found.');
+    const paused=await c.env.DB.prepare("SELECT id FROM activity_pauses WHERE user_id=? AND activity_type='task' AND activity_id=? AND resumed_at IS NULL AND pause_until>=?").bind(u.id,taskId,today).first();
+    if(paused)throw new Error('This task is paused by an active life phase.');
+    const sets=['planned_date=?','updated_at=CURRENT_TIMESTAMP'],vals:any[]=[date];
+    if(item.startTime!==undefined){sets.push('start_time=?');vals.push(item.startTime||null);}
+    if(item.endTime!==undefined){sets.push('end_time=?');vals.push(item.endTime||null);}
+    if(old.planned_date!==date)await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'rescheduled',old.planned_date||'',date,String(item.reason||'Approved schedule plan').slice(0,500)).run();
+    vals.push(old.id,u.id);await c.env.DB.prepare('UPDATE tasks SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();updated++;continue;
+   }
+   if(title.length<3)throw new Error('Task titles must contain at least three characters.');
    const dup=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND lower(title)=lower(?) AND planned_date=? LIMIT 1').bind(u.id,title,date).first();if(dup){skipped++;continue;}
-   const wid=item.workspaceId&&await ownsWorkspace(c,u.id,String(item.workspaceId))?String(item.workspaceId):null;
    const id=crypto.randomUUID();
-   await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,start_time,end_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,wid,title,String(item.reason||'Preparation task suggested by schedule planner'),'not_started',priorities.includes(item.priority)?item.priority:'medium',date,item.startTime||null,item.endTime||null,item.durationMinutes||null).run();
+   await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,start_time,end_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,workspaceId,title,String(item.reason||'Preparation task suggested by schedule planner').slice(0,3000),'not_started',priorities.includes(item.priority)?item.priority:'medium',date,item.startTime||null,item.endTime||null,duration).run();
    await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from approved schedule plan').run();created++;
-   if(item.goalId){const goal=await c.env.DB.prepare('SELECT id FROM goals WHERE id=? AND user_id=? AND status=\'active\'').bind(String(item.goalId),u.id).first();if(goal){await c.env.DB.prepare('INSERT OR IGNORE INTO goal_task_links(id,user_id,goal_id,task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,String(item.goalId),id).run();}}
+   if(goalId)await c.env.DB.prepare('INSERT OR IGNORE INTO goal_task_links(id,user_id,goal_id,task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,goalId,id).run();
    if(item.relatedTaskId){
-    const main=await c.env.DB.prepare('SELECT id FROM tasks WHERE id=? AND user_id=?').bind(String(item.relatedTaskId),u.id).first();
+    const main=await c.env.DB.prepare('SELECT id FROM tasks WHERE id=? AND user_id=? AND status NOT IN (\'completed\',\'cancelled\')').bind(String(item.relatedTaskId),u.id).first();
     if(main){await c.env.DB.prepare('INSERT OR IGNORE INTO task_dependencies(id,user_id,task_id,depends_on_task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,String(item.relatedTaskId),id).run();linked++;}
    }
-  }else skipped++;
+  }catch(e:any){errors.push({id:itemId,title:String(item.title||'').slice(0,100),message:String(e?.message||'This item could not be applied.').slice(0,240)});}
  }
- return c.json({ok:true,updated,created,linked,skipped,routinesCreated});
+ return c.json({ok:errors.length===0,updated,created,linked,skipped,routinesCreated,errors,processed:items.length});
 });
 
 app.get('/api/activity',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);const [history,routineLogs,records,projects]=await Promise.all([c.env.DB.prepare("SELECT h.id,h.action,h.old_value,h.new_value,h.reason,h.created_at,t.title FROM task_history h JOIN tasks t ON t.id=h.task_id WHERE h.user_id=?"+(wid?" AND t.workspace_id=?":"")+" ORDER BY h.created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT l.id,l.status,l.log_date,l.note,l.completed_at,r.title FROM routine_logs l JOIN routines r ON r.id=l.routine_id WHERE l.user_id=?"+(wid?" AND r.workspace_id=?":"")+" ORDER BY l.log_date DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT id,title,record_type,created_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT id,title,status,target_date,created_at FROM projects WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all()]);const activities:any[]=[...history.results.map((x:any)=>({id:x.id,kind:'task',title:x.title,description:x.action==='rescheduled'?'Task moved from '+(x.old_value||'unscheduled')+' to '+(x.new_value||'unscheduled')+(x.reason?' · '+x.reason:''):x.action==='status_changed'?'Status changed from '+(x.old_value||'unknown')+' to '+(x.new_value||'unknown'):'Task created',created_at:x.created_at})),...routineLogs.results.map((x:any)=>({id:x.id,kind:'routine',title:x.title,description:'Routine marked '+x.status+(x.note?' · '+x.note:''),created_at:x.completed_at||x.log_date+'T12:00:00'})),...records.results.map((x:any)=>({id:x.id,kind:'record',title:x.title,description:'Workspace '+x.record_type+' added',created_at:x.created_at})),...projects.results.map((x:any)=>({id:x.id,kind:'project',title:x.title,description:'Project '+x.status+(x.target_date?' · Target '+x.target_date:''),created_at:x.created_at}))].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,150);return c.json({activities});});
