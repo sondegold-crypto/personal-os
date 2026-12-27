@@ -726,3 +726,14 @@ body{background:var(--os-paper)}
 .record-external-link:hover{text-decoration:underline}
 .record-card>h3{font:600 17px 'Playfair Display',serif;color:#354236;margin:9px 0}
 .record-card>p{font-size:11px;line-height:1.7;color:#778074;white-space:pre-wrap}
+
+
+/* Thought Library relationship connections */
+.thought-related{margin:1.25rem 0;padding:1rem;border:1px solid var(--line,#e5e5dc);border-radius:16px;background:var(--surface-soft,#faf9f5)}
+.thought-link-add{display:flex;gap:.55rem;align-items:center;margin:.85rem 0}
+.thought-link-add select{min-width:0;flex:1}
+.thought-link-list{display:grid;gap:.45rem}
+.thought-link-row{display:flex;align-items:center;gap:.65rem;padding:.65rem .75rem;border-radius:10px;background:var(--surface,#fff);border:1px solid var(--line,#e5e5dc)}
+.thought-link-row>span{font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#777);min-width:4.2rem}
+.thought-link-row strong{font-size:.86rem;font-weight:600;flex:1;min-width:0;overflow-wrap:anywhere}
+@media(max-width:600px){.thought-link-add{align-items:stretch;flex-direction:column}.thought-link-add select,.thought-link-add button{width:100%}}
