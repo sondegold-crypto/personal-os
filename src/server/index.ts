@@ -279,6 +279,7 @@ app.post('/api/thoughts',async(c)=>{
  const sourceNoteId=b.sourceNoteId||null;
  if(sourceNoteId&&!await c.env.DB.prepare('SELECT id FROM jotter_notes WHERE id=? AND user_id=?').bind(sourceNoteId,u.id).first())return c.json({error:'The source Jotter note could not be found.'},404);
  const title=String(b.title||originalText.split('\n')[0]||'Untitled thought').trim().slice(0,180)||'Untitled thought';
+ if(sourceNoteId){const existing=await c.env.DB.prepare('SELECT id FROM thoughts WHERE source_note_id=? AND user_id=? AND archived_at IS NULL').bind(sourceNoteId,u.id).first<any>();if(existing)return c.json({thought:{id:existing.id},existing:true});}
  const allowedTypes=['idea','question','observation','possibility','decision','research','other'],allowedStages=['exploring','developing','testing','active','on_hold'];
  const entryType=allowedTypes.includes(b.entryType)?b.entryType:'idea',stage=allowedStages.includes(b.stage)?b.stage:'exploring';
  const tags=Array.isArray(b.tags)?b.tags.map((x:any)=>String(x).trim()).filter(Boolean).slice(0,30):[];
