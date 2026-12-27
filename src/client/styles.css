@@ -789,3 +789,24 @@ body{background:var(--os-paper)}
 .insight-thought-row p{font-size:12px;line-height:1.55;color:var(--muted,#777);margin:2px 0 0;max-width:760px;white-space:pre-wrap}
 .insight-method-note{font-size:11px;line-height:1.6;color:var(--muted,#777);margin:0}
 @media(max-width:760px){.workspace-insight-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.workspace-insight-columns{grid-template-columns:1fr}.workspace-insights-heading{flex-direction:column}.workspace-insight-stats>div{padding:14px}.workspace-insight-stats strong{font-size:26px}}
+
+
+/* Workspace navigation, grouped by the way people use each space */
+.workspace-navigation{display:grid;gap:8px;margin:0 0 22px;padding:10px;border:1px solid #E8E4D9;border-radius:14px;background:rgba(255,254,251,.82)}
+.workspace-group-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.workspace-group-tabs button{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid transparent;border-radius:9px;background:transparent;color:#778071;font:600 10px 'DM Sans',sans-serif;cursor:pointer}
+.workspace-group-tabs button span{display:grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:20px;background:#F0EEE7;color:#8B8F83;font-size:9px}
+.workspace-group-tabs button.selected{background:#E9EEE5;border-color:#DCE5D7;color:#405B3B}
+.workspace-group-tabs button.selected span{background:#D8E3D1;color:#4C6845}
+.workspace-subtabs{display:flex;align-items:center;gap:4px;overflow-x:auto;padding:5px 2px 1px;border-top:1px solid #F0EEE7;scrollbar-width:thin}
+.workspace-subtabs button{flex:none;padding:8px 11px;border:0;border-radius:8px;background:transparent;color:#777F73;font:500 10px 'DM Sans',sans-serif;white-space:nowrap;cursor:pointer}
+.workspace-subtabs button.selected{background:#F4EBDD;color:#765F3B;font-weight:700}
+.workspace-group-tabs button:focus-visible,.workspace-subtabs button:focus-visible{outline:2px solid #8A9D7F;outline-offset:2px}
+@media(max-width:650px){
+ .workspace-navigation{margin-right:-3px;margin-left:-3px;padding:8px;border-radius:12px;gap:6px}
+ .workspace-group-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+ .workspace-group-tabs button{justify-content:center;gap:5px;padding:9px 4px;font-size:9px}
+ .workspace-group-tabs button span{min-width:16px;height:16px;font-size:8px}
+ .workspace-subtabs{margin:0 -2px;padding-top:6px}
+ .workspace-subtabs button{padding:9px 10px;font-size:10px}
+}
