@@ -753,7 +753,7 @@ app.post('/api/planning/proposals',async(c)=>{
  await ensureGoalTaskLinksSchema(c.env.DB);
  const [taskRows,routineRows,workspaceRows,contextRows,completionRows,routineHistoryRows,rescheduleRows,activePhases,annualPlan,annualGoals,goalTaskLinks,goalProjectLinks,goalRoutineLinks,timeRows]=await Promise.all([
   c.env.DB.prepare("SELECT t.id,t.title,t.details,t.status,t.priority,t.planned_date,t.hard_deadline,t.start_time,t.end_time,t.duration_minutes,t.workspace_id FROM tasks t WHERE t.user_id=? AND t.status NOT IN ('completed','cancelled') AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=t.user_id AND ap.activity_type='task' AND ap.activity_id=t.id AND ap.resumed_at IS NULL AND ap.pause_until>=?) ORDER BY CASE WHEN t.planned_date IS NULL THEN 1 ELSE 0 END,t.planned_date,t.start_time LIMIT 70").bind(u.id,planningToday).all(),
-  c.env.DB.prepare("SELECT title,description,frequency,weekdays,scheduled_time,duration_minutes,workspace_id FROM routines r WHERE user_id=? AND active=1 AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=r.user_id AND ap.activity_type='routine' AND ap.activity_id=r.id AND ap.resumed_at IS NULL AND ap.pause_until>=?) LIMIT 40").bind(u.id,planningToday).all(),
+  c.env.DB.prepare("SELECT r.* FROM routines r WHERE user_id=? AND active=1 AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=r.user_id AND ap.activity_type='routine' AND ap.activity_id=r.id AND ap.resumed_at IS NULL AND ap.pause_until>=?) LIMIT 40").bind(u.id,planningToday).all(),
   c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
   c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 25").bind(u.id).all(),
   c.env.DB.prepare("SELECT strftime('%w',created_at,'+1 hour') AS weekday,COUNT(*) AS total FROM task_history WHERE user_id=? AND action='status_changed' AND new_value='completed' AND created_at>=datetime(?,'-1 hour') GROUP BY strftime('%w',created_at,'+1 hour')").bind(u.id,lagosDate(-90)).all(),
@@ -768,11 +768,11 @@ app.post('/api/planning/proposals',async(c)=>{
   c.env.DB.prepare("SELECT e.task_id,e.minutes,t.duration_minutes FROM task_time_entries e JOIN tasks t ON t.id=e.task_id AND t.user_id=e.user_id WHERE e.user_id=? AND e.entry_date>=?").bind(u.id,lagosDate(-90)).all()
  ]);
  const today=planningToday;
- const dayCommitments=Array.from({length:7},(_,offset)=>{const d=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)),date=d.toISOString().slice(0,10),weekday=(d.getUTCDay()+6)%7;const taskHours=(taskRows.results||[]).filter((t:any)=>t.planned_date===date).reduce((sum:number,t:any)=>sum+(Number(t.duration_minutes)||((t.start_time&&t.end_time)?Math.max(0,(Number(t.end_time.slice(0,2))*60+Number(t.end_time.slice(3,5)))-(Number(t.start_time.slice(0,2))*60+Number(t.start_time.slice(3,5)))):0))/60,0);const routineMinutes=(routineRows.results||[]).reduce((sum:number,r:any)=>{const days=(()=>{try{return JSON.parse(r.weekdays||'[]')}catch{return []}})();const occurs=r.frequency==='daily'||(r.frequency==='weekly'&&Array.isArray(days)&&days.includes(weekday));return sum+(occurs?(Number(r.duration_minutes)||0):0);},0);return {date,taskHours:Number(taskHours.toFixed(1)),routineHours:Number((routineMinutes/60).toFixed(1)),committedHours:Number((taskHours+routineMinutes/60).toFixed(1))};});
+ const dayCommitments=Array.from({length:7},(_,offset)=>{const d=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)),date=d.toISOString().slice(0,10),weekday=(d.getUTCDay()+6)%7;const taskHours=(taskRows.results||[]).filter((t:any)=>t.planned_date===date).reduce((sum:number,t:any)=>sum+(Number(t.duration_minutes)||((t.start_time&&t.end_time)?Math.max(0,(Number(t.end_time.slice(0,2))*60+Number(t.end_time.slice(3,5)))-(Number(t.start_time.slice(0,2))*60+Number(t.start_time.slice(3,5)))):0))/60,0);const routineMinutes=(routineRows.results||[]).reduce((sum:number,r:any)=>sum+(routineOccursForPush(r,date)?(Number(r.duration_minutes)||0):0),0);return {date,taskHours:Number(taskHours.toFixed(1)),routineHours:Number((routineMinutes/60).toFixed(1)),committedHours:Number((taskHours+routineMinutes/60).toFixed(1))};});
  const timeByTask=new Map<string,any>();for(const row of (timeRows.results||[]) as any[]){const x=timeByTask.get(row.task_id)||{actualMinutes:0,estimatedMinutes:Number(row.duration_minutes)||0};x.actualMinutes+=Number(row.minutes)||0;timeByTask.set(row.task_id,x);}const timeRatios=Array.from(timeByTask.values()).filter((x:any)=>x.estimatedMinutes>0&&x.actualMinutes>0).map((x:any)=>x.actualMinutes/x.estimatedMinutes).sort((a:number,b:number)=>a-b);const medianTimeRatio=timeRatios.length?(timeRatios.length%2?timeRatios[Math.floor(timeRatios.length/2)]:(timeRatios[timeRatios.length/2-1]+timeRatios[timeRatios.length/2])/2):null;const observedTimeCalibration={sampleTasks:timeRatios.length,medianActualToEstimateRatio:medianTimeRatio===null?null:Number(medianTimeRatio.toFixed(2)),interpretation:timeRatios.length>=3?'Based on manually recorded time for tasks with saved duration estimates. Use as a cautious guide, not a universal multiplier.':'Too few comparable task records for a reliable personal time adjustment.'};
  const weekEnd=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+6)).toISOString().slice(0,10);
  const scheduledTaskHours=(taskRows.results||[]).filter((t:any)=>t.planned_date&&t.planned_date>=today&&t.planned_date<=weekEnd).reduce((sum:number,t:any)=>sum+(Number(t.duration_minutes)||((t.start_time&&t.end_time)?Math.max(0,(Number(t.end_time.slice(0,2))*60+Number(t.end_time.slice(3,5)))-(Number(t.start_time.slice(0,2))*60+Number(t.start_time.slice(3,5)))):0))/60,0);
- const recurringRoutineHours=(routineRows.results||[]).reduce((sum:number,r:any)=>{const duration=Number(r.duration_minutes)||0;if(!duration)return sum;let occurrences= r.frequency==='daily'?7:r.frequency==='weekly'?(()=>{try{return JSON.parse(r.weekdays||'[]').length}catch{return 0}})():0.23;return sum+duration*occurrences/60;},0);
+ const recurringRoutineHours=(routineRows.results||[]).reduce((sum:number,r:any)=>{const duration=Number(r.duration_minutes)||0;if(!duration)return sum;let occurrences=0;for(let offset=0;offset<7;offset++){const d=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)).toISOString().slice(0,10);if(routineOccursForPush(r,d))occurrences++;}return sum+duration*occurrences/60;},0);
 
  const estimatedCommittedHours=Number((scheduledTaskHours+recurringRoutineHours).toFixed(1));
  const usableFlexibleHours=availableHours===null?null:Number((Math.max(0,availableHours-estimatedCommittedHours)*0.8).toFixed(1));
@@ -846,7 +846,7 @@ app.post('/api/planning/proposals',async(c)=>{
   const validTasks=new Set((taskRows.results||[]).map((x:any)=>x.id)),validWorkspaces=new Set((workspaceRows.results||[]).map((x:any)=>x.id)),validGoalIds=new Set((annualGoals.results||[]).map((x:any)=>x.id));
   const suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,35).map((x:any)=>{
    const action=['reschedule','create_routine'].includes(x.action)?x.action:'create_task';
-   const date=typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)&&x.plannedDate>=today?x.plannedDate:null;
+   const date=typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)&&x.plannedDate>=today&&x.plannedDate<=weekEnd?x.plannedDate:null;
    const taskId=validTasks.has(x.taskId)?x.taskId:null,relatedTaskId=validTasks.has(x.relatedTaskId)?x.relatedTaskId:null;
    const workspaceId=validWorkspaces.has(x.workspaceId)?x.workspaceId:(taskId?(taskRows.results||[]).find((t:any)=>t.id===taskId)?.workspace_id||null:relatedTaskId?(taskRows.results||[]).find((t:any)=>t.id===relatedTaskId)?.workspace_id||null:null);
    return {id:crypto.randomUUID(),action,title:String(x.title||'').trim().slice(0,180),description:String(x.description||'').slice(0,500),goalId:validGoalIds.has(x.goalId)?x.goalId:null,taskId:action==='reschedule'?taskId:null,plannedDate:date,startTime:typeof x.startTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.startTime)?x.startTime:null,endTime:typeof x.endTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.endTime)?x.endTime:null,scheduledTime:typeof x.scheduledTime==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(x.scheduledTime)?x.scheduledTime:null,durationMinutes:Number.isFinite(Number(x.durationMinutes))?Math.min(600,Math.max(5,Number(x.durationMinutes))):null,frequency:['daily','weekly','monthly'].includes(x.frequency)?x.frequency:'weekly',weekdays:Array.isArray(x.weekdays)?x.weekdays.filter((d:any)=>Number.isInteger(d)&&d>=0&&d<=6):[],monthlyRule:typeof x.monthlyRule==='string'&&/^(date|first:[0-6]|second:[0-6]|third:[0-6]|fourth:[0-6]|last:[0-6])$/.test(x.monthlyRule)?x.monthlyRule:'date',priority:priorities.includes(x.priority)?x.priority:'medium',workspaceId,relatedTaskId,reason:String(x.reason||'').slice(0,400),sourceEvidence:String(x.sourceEvidence||'').slice(0,240),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:false};
@@ -859,7 +859,7 @@ app.post('/api/planning/proposals',async(c)=>{
    if(availableHours===null)return true;
    let addedHours=0;
    if(item.action==='create_task')addedHours=(Number(item.durationMinutes)||0)/60;
-   else if(item.action==='create_routine'){const occurrences=item.frequency==='daily'?7:item.frequency==='weekly'?Math.max(1,item.weekdays.length):0.23;addedHours=(Number(item.durationMinutes)||0)*occurrences/60;}
+   else if(item.action==='create_routine'){let occurrences=0;const proposedRoutine={title:item.title,description:item.description,frequency:item.frequency,weekdays:JSON.stringify(item.frequency==='monthly'?{monthlyRule:item.monthlyRule||'date'}:item.weekdays||[]),start_date:today,interval_value:1};for(let offset=0;offset<7;offset++){const d=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)).toISOString().slice(0,10);if(routineOccursForPush(proposedRoutine,d))occurrences++;}addedHours=(Number(item.durationMinutes)||0)*occurrences/60;}
    else if(item.action==='reschedule'){
     const original:any=taskById.get(item.taskId);
     const wasAlreadyScheduled=!!(original?.planned_date&&original.planned_date>=today&&original.planned_date<=weekEnd);
@@ -893,7 +893,7 @@ app.post('/api/planning/implement',async(c)=>{
   const toMinutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3,5));
   return toMinutes(end)>toMinutes(start);
  };
- const today=lagosDate();
+ const today=lagosDate(),weekEnd=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+6)).toISOString().slice(0,10);
  for(let index=0;index<items.length;index++){
   const item=items[index],itemId=String(item.id||index);
   try{
@@ -922,11 +922,12 @@ app.post('/api/planning/implement',async(c)=>{
     await c.env.DB.batch(statements);routinesCreated++;continue;
    }
    const date=typeof item.plannedDate==='string'&&isValidDateOnly(item.plannedDate)?item.plannedDate:null;
-   if(!date||date<today)throw new Error('Choose a valid date today or later.');
+   if(!date||date<today||date>weekEnd)throw new Error('Choose a date within the current seven-day planning window.');
    if(item.action==='reschedule'){
     const taskId=String(item.taskId||'');
     const old=await c.env.DB.prepare("SELECT * FROM tasks WHERE id=? AND user_id=? AND status NOT IN ('completed','cancelled')").bind(taskId,u.id).first<any>();
     if(!old)throw new Error('The task is no longer active or could not be found.');
+    if(old.hard_deadline&&date>old.hard_deadline)throw new Error('This reschedule would move the task beyond its hard deadline.');
     const paused=await c.env.DB.prepare("SELECT id FROM activity_pauses WHERE user_id=? AND activity_type='task' AND activity_id=? AND resumed_at IS NULL AND pause_until>=?").bind(u.id,taskId,today).first();
     if(paused)throw new Error('This task is paused by an active life phase.');
     const nextStart=item.startTime!==undefined?(item.startTime||null):old.start_time||null;
