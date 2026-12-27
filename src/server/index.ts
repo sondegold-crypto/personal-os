@@ -159,6 +159,45 @@ app.get('/api/me',async(c)=>{
 });
 
 // Workspaces are independent containers for context, records, categories, projects and work.
+
+// Workspace profile settings. Created lazily so existing accounts need no manual migration.
+async function ensureWorkspaceProfiles(db:any){
+ await db.prepare(`CREATE TABLE IF NOT EXISTS workspace_profiles (
+  workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  template TEXT NOT NULL DEFAULT 'blank',
+  home_modules TEXT NOT NULL DEFAULT '["attention","upcoming","projects","knowledge"]',
+  nav_order TEXT NOT NULL DEFAULT '["Home","Plan","Knowledge","Records"]',
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ )`).run();
+}
+
+app.get('/api/workspaces/:id/profile',async(c)=>{
+ const user=await requireUser(c);if(!user)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.param('id');if(!await ownsWorkspace(c,user.id,wid))return c.json({error:'Workspace not found.'},404);
+ await ensureWorkspaceProfiles(c.env.DB);
+ let profile=await c.env.DB.prepare('SELECT * FROM workspace_profiles WHERE workspace_id=? AND user_id=?').bind(wid,user.id).first();
+ if(!profile){await c.env.DB.prepare('INSERT INTO workspace_profiles(workspace_id,user_id) VALUES(?,?)').bind(wid,user.id).run();profile=await c.env.DB.prepare('SELECT * FROM workspace_profiles WHERE workspace_id=? AND user_id=?').bind(wid,user.id).first();}
+ return c.json({profile});
+});
+app.put('/api/workspaces/:id/profile',async(c)=>{
+ const user=await requireUser(c);if(!user)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.param('id');if(!await ownsWorkspace(c,user.id,wid))return c.json({error:'Workspace not found.'},404);
+ await ensureWorkspaceProfiles(c.env.DB);
+ const b=await c.req.json<any>();
+ const templates=['business','academic','personal','community','blank'];
+ if(b.template!==undefined&&!templates.includes(String(b.template)))return c.json({error:'Choose a valid workspace arrangement.'},400);
+ const allowed=['attention','upcoming','projects','knowledge','goals','routines','records','calendar'];
+ const modules=Array.isArray(b.homeModules)?[...new Set(b.homeModules.filter((x:any)=>allowed.includes(String(x))))]:null;
+ if(modules&&modules.length===0)return c.json({error:'Keep at least one item on your workspace home.'},400);
+ const existing=await c.env.DB.prepare('SELECT * FROM workspace_profiles WHERE workspace_id=? AND user_id=?').bind(wid,user.id).first<any>();
+ const template=b.template??existing?.template??'blank';
+ const home=modules?JSON.stringify(modules):(existing?.home_modules||'["attention","upcoming","projects","knowledge"]');
+ const nav=Array.isArray(b.navOrder)?JSON.stringify(b.navOrder.filter((x:any)=>['Home','Plan','Knowledge','Records'].includes(String(x)))):(existing?.nav_order||'["Home","Plan","Knowledge","Records"]');
+ await c.env.DB.prepare('INSERT INTO workspace_profiles(workspace_id,user_id,template,home_modules,nav_order,updated_at) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(workspace_id) DO UPDATE SET template=excluded.template,home_modules=excluded.home_modules,nav_order=excluded.nav_order,updated_at=CURRENT_TIMESTAMP').bind(wid,user.id,template,home,nav).run();
+ const profile=await c.env.DB.prepare('SELECT * FROM workspace_profiles WHERE workspace_id=? AND user_id=?').bind(wid,user.id).first();
+ return c.json({profile});
+});
 app.get('/api/workspaces',async(c)=>{
   const user=await requireUser(c); if(!user)return c.json({error:'Unauthorized'},401);
   const {results}=await c.env.DB.prepare('SELECT * FROM workspaces WHERE user_id=? ORDER BY created_at').bind(user.id).all();
