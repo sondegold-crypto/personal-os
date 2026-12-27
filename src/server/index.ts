@@ -373,6 +373,36 @@ app.post('/api/thoughts/:id/updates',async(c)=>{
  await c.env.DB.prepare('UPDATE thoughts SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(id,u.id).run();
  return c.json({update:{id:updateId,thought_id:id,update_type:type,body,created_at:new Date().toISOString()}},201);
 });
+app.get('/api/thoughts/:id/relationships',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const id=c.req.param('id'),thought=await c.env.DB.prepare('SELECT id,workspace_id FROM thoughts WHERE id=? AND user_id=?').bind(id,u.id).first<any>();if(!thought)return c.json({error:'Thought not found.'},404);
+ const [links,tasks,projects,records]=await Promise.all([
+  c.env.DB.prepare('SELECT * FROM thought_links WHERE thought_id=? AND user_id=? ORDER BY created_at DESC').bind(id,u.id).all(),
+  c.env.DB.prepare("SELECT id,title,'task' AS related_type FROM tasks WHERE user_id=? AND (? IS NULL OR workspace_id=?) ORDER BY updated_at DESC LIMIT 100").bind(u.id,thought.workspace_id,thought.workspace_id).all(),
+  c.env.DB.prepare("SELECT id,title,'project' AS related_type FROM projects WHERE user_id=? AND (? IS NULL OR workspace_id=?) ORDER BY updated_at DESC LIMIT 100").bind(u.id,thought.workspace_id,thought.workspace_id).all(),
+  c.env.DB.prepare("SELECT id,title,'record' AS related_type FROM workspace_records WHERE user_id=? AND (? IS NULL OR workspace_id=?) ORDER BY updated_at DESC LIMIT 100").bind(u.id,thought.workspace_id,thought.workspace_id).all()
+ ]);
+ return c.json({links:links.results||[],options:[...tasks.results,...projects.results,...records.results]});
+});
+app.post('/api/thoughts/:id/relationships',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const id=c.req.param('id'),thought=await c.env.DB.prepare('SELECT id,workspace_id FROM thoughts WHERE id=? AND user_id=?').bind(id,u.id).first<any>();if(!thought)return c.json({error:'Thought not found.'},404);
+ const b=await c.req.json<any>(),type=String(b.relatedType||''),relatedId=String(b.relatedId||'');
+ if(!['task','project','record'].includes(type)||!relatedId)return c.json({error:'Choose an item to link.'},400);
+ const table=type==='task'?'tasks':type==='project'?'projects':'workspace_records';
+ const item=await c.env.DB.prepare('SELECT id,title,workspace_id FROM '+table+' WHERE id=? AND user_id=?').bind(relatedId,u.id).first<any>();
+ if(!item)return c.json({error:'The selected item could not be found.'},404);
+ if(thought.workspace_id&&item.workspace_id&&thought.workspace_id!==item.workspace_id)return c.json({error:'Link items from the same workspace.'},400);
+ const linkId=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT OR IGNORE INTO thought_links(id,user_id,thought_id,related_type,related_id,label) VALUES(?,?,?,?,?,?)').bind(linkId,u.id,id,type,relatedId,String(item.title||'').slice(0,180)).run();
+ const link=await c.env.DB.prepare('SELECT * FROM thought_links WHERE thought_id=? AND user_id=? AND related_type=? AND related_id=?').bind(id,u.id,type,relatedId).first<any>();
+ return c.json({link},201);
+});
+app.delete('/api/thoughts/:id/relationships/:linkId',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const r=await c.env.DB.prepare('DELETE FROM thought_links WHERE id=? AND thought_id=? AND user_id=?').bind(c.req.param('linkId'),c.req.param('id'),u.id).run();
+ return r.meta.changes?c.json({ok:true}):c.json({error:'Relationship not found.'},404);
+});
 app.patch('/api/thoughts/:id/archive',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
  const r=await c.env.DB.prepare('UPDATE thoughts SET archived_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND archived_at IS NULL').bind(c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true,archived:true}):c.json({error:'Active thought not found.'},404);
@@ -1152,7 +1182,26 @@ app.post('/api/planning/implement',async(c)=>{
  return c.json({ok:errors.length===0,updated,created,linked,skipped,routinesCreated,errors,processed:items.length});
 });
 
-app.get('/api/activity',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);const [history,routineLogs,records,projects]=await Promise.all([c.env.DB.prepare("SELECT h.id,h.action,h.old_value,h.new_value,h.reason,h.created_at,t.title FROM task_history h JOIN tasks t ON t.id=h.task_id WHERE h.user_id=?"+(wid?" AND t.workspace_id=?":"")+" ORDER BY h.created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT l.id,l.status,l.log_date,l.note,l.completed_at,r.title FROM routine_logs l JOIN routines r ON r.id=l.routine_id WHERE l.user_id=?"+(wid?" AND r.workspace_id=?":"")+" ORDER BY l.log_date DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT id,title,record_type,created_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),c.env.DB.prepare("SELECT id,title,status,target_date,created_at FROM projects WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all()]);const activities:any[]=[...history.results.map((x:any)=>({id:x.id,kind:'task',title:x.title,description:x.action==='rescheduled'?'Task moved from '+(x.old_value||'unscheduled')+' to '+(x.new_value||'unscheduled')+(x.reason?' · '+x.reason:''):x.action==='status_changed'?'Status changed from '+(x.old_value||'unknown')+' to '+(x.new_value||'unknown'):'Task created',created_at:x.created_at})),...routineLogs.results.map((x:any)=>({id:x.id,kind:'routine',title:x.title,description:'Routine marked '+x.status+(x.note?' · '+x.note:''),created_at:x.completed_at||x.log_date+'T12:00:00'})),...records.results.map((x:any)=>({id:x.id,kind:'record',title:x.title,description:'Workspace '+x.record_type+' added',created_at:x.created_at})),...projects.results.map((x:any)=>({id:x.id,kind:'project',title:x.title,description:'Project '+x.status+(x.target_date?' · Target '+x.target_date:''),created_at:x.created_at}))].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,150);return c.json({activities});});
+app.get('/api/activity',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
+ const [history,routineLogs,records,projects,thoughts,thoughtUpdates]=await Promise.all([
+  c.env.DB.prepare("SELECT h.id,h.action,h.old_value,h.new_value,h.reason,h.created_at,t.title FROM task_history h JOIN tasks t ON t.id=h.task_id WHERE h.user_id=?"+(wid?" AND t.workspace_id=?":"")+" ORDER BY h.created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT l.id,l.status,l.log_date,l.note,l.completed_at,r.title FROM routine_logs l JOIN routines r ON r.id=l.routine_id WHERE l.user_id=?"+(wid?" AND r.workspace_id=?":"")+" ORDER BY l.log_date DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,record_type,event_date,start_time,location,created_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY COALESCE(event_date,created_at) DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,status,target_date,created_at FROM projects WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,entry_type,stage,created_at,updated_at FROM thoughts WHERE user_id=? AND archived_at IS NULL"+(wid?" AND workspace_id=?":"")+" ORDER BY updated_at DESC LIMIT 75").bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT u.id,u.update_type,u.body,u.created_at,t.title,t.workspace_id FROM thought_updates u JOIN thoughts t ON t.id=u.thought_id WHERE u.user_id=?"+(wid?" AND t.workspace_id=?":"")+" ORDER BY u.created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all()
+ ]);
+ const activities:any[]=[
+  ...history.results.map((x:any)=>({id:x.id,kind:'task',title:x.title,description:x.action==='rescheduled'?'Task moved from '+(x.old_value||'unscheduled')+' to '+(x.new_value||'unscheduled')+(x.reason?' · '+x.reason:''):x.action==='status_changed'?'Status changed from '+(x.old_value||'unknown')+' to '+(x.new_value||'unknown'):'Task created',created_at:x.created_at})),
+  ...routineLogs.results.map((x:any)=>({id:x.id,kind:'routine',title:x.title,description:'Routine marked '+x.status+(x.note?' · '+x.note:''),created_at:x.completed_at||x.log_date+'T12:00:00'})),
+  ...records.results.map((x:any)=>({id:x.id,kind:'record',title:x.title,description:(x.record_type||'record')+(x.event_date?' · Scheduled for '+x.event_date:'')+(x.start_time?' · '+x.start_time:'')+(x.location?' · '+x.location:''),created_at:x.event_date?x.event_date+'T12:00:00':x.created_at,event_date:x.event_date||null})),
+  ...projects.results.map((x:any)=>({id:x.id,kind:'project',title:x.title,description:'Project '+x.status+(x.target_date?' · Target '+x.target_date:''),created_at:x.created_at})),
+  ...thoughts.results.map((x:any)=>({id:x.id,kind:'thought',title:x.title,description:'Thought saved · '+x.entry_type+' · '+x.stage,created_at:x.created_at})),
+  ...thoughtUpdates.results.map((x:any)=>({id:x.id,kind:'thought_update',title:x.title,description:(x.update_type==='update'?'Development update':x.update_type)+' · '+String(x.body||'').slice(0,180),created_at:x.created_at}))
+ ].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,200);
+ return c.json({activities});
+});
 /* Personal and workspace context */
 app.get('/api/context',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
