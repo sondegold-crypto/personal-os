@@ -160,13 +160,14 @@ function App(){
  const workspaceProgress=workspaceTasks.length?Math.round(workspaceDone/workspaceTasks.length*100):0;
 
  const workspaceRoutines=routines.filter(r=>r.workspace_id===workspaceId||!r.workspace_id);
- const nav=[['Overview',Home],['My Day',CalendarDays],['Calendar',CalendarDays],['Tasks',Check],['Routines',Repeat],['Projects',FolderKanban],['Goals',Target],['Year Planner',CalendarDays],['DayLog',FileText],['Jotter',BookOpen],['Thought Library',Sparkles],['Plan my week',CalendarDays],['My Context',BookOpen],['Life Phases',CalendarDays],['Life Setup',Sparkles],['Academics',BookOpen],['Ask OS',Search],['Workspaces',Layers],['Notifications',Bell]];
+ const nav=[['Overview',Home],['My Day',CalendarDays],['Calendar',CalendarDays],['Tasks',Check],['Routines',Repeat],['Projects',FolderKanban],['Goals',Target],['Year Planner',CalendarDays],['DayLog',FileText],['Capture',Sparkles],['Jotter',BookOpen],['Thought Library',Sparkles],['Plan my week',CalendarDays],['My Context',BookOpen],['Life Phases',CalendarDays],['Life Setup',Sparkles],['Academics',BookOpen],['Ask OS',Search],['Workspaces',Layers],['Notifications',Bell]];
  if(authLoading)return <div className="loading-screen">Preparing your space...</div>;
  if(!user)return <main className="auth-shell"><div className="auth-brand"><div className="brand-mark">P</div><span>PERSONAL OS</span></div><section className="auth-card"><div className="eyebrow">YOUR SPACE, YOUR SYSTEM</div><h1>{authMode==='signin'?'Welcome back.':'Create your space.'}</h1><p className="muted">A considered place to organise your work, learning and everyday responsibilities.</p><form onSubmit={submitAuth} className="auth-form">{authMode==='signup'&&<label>Your name<input name="name" value={authName} onChange={e=>setAuthName(e.target.value)} required/></label>}<label>Email address<input name="email" type="email" required/></label><label>Password<input name="password" type="password" minLength={10} required/></label>{authError&&<div className="error-message">{authError}</div>}<button className="primary-button full" disabled={authBusy}>{authBusy?'Please wait...':authMode==='signin'?'Sign in':'Create account'}<ArrowRight size={16}/></button></form><p className="auth-switch">{authMode==='signin'?'New to Personal OS?':'Already have an account?'} <button onClick={()=>setAuthMode(authMode==='signin'?'signup':'signin')}>{authMode==='signin'?'Create an account':'Sign in'}</button></p></section></main>;
  return <div className={'app-shell '+(!desktopSidebarOpen?'nav-collapsed':'')} onTouchStart={e=>{touchStartX.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{const start=touchStartX.current;touchStartX.current=null;if(start===null||window.innerWidth>900)return;const delta=e.changedTouches[0].clientX-start;if(start<=28&&delta>65)setMobileMenu(true);else if(mobileMenu&&delta< -65)setMobileMenu(false);}}><aside className={'sidebar '+(mobileMenu?'open':'')+(!desktopSidebarOpen?' desktop-collapsed':'')}><div className="sidebar-top"><div className="brand-mark">P</div><div><strong>Personal OS</strong><small>PERSONAL WORKSPACE</small></div><button className="icon-button close-menu" aria-label="Close navigation" onClick={()=>{setMobileMenu(false);setDesktopSidebarOpen(false);}}><X size={18}/></button></div><div className="nav-label">YOUR SPACE</div><nav>{nav.map(([name,Icon]:any)=><button key={name} className={'nav-item '+(page===name?'active':'')} onClick={()=>{setPage(name);setMobileMenu(false);}}><Icon size={17}/>{name}{name==='Tasks'&&<span className="nav-count">{activeTasks.length}</span>}</button>)}</nav><div className="nav-label workspace-label">WORKSPACES <button onClick={()=>setShowWorkspace(true)}><Plus size={14}/></button></div><nav>{workspaces.map(w=><button key={w.id} className={'nav-item '+(workspaceId===w.id&&page==='Workspace'?'active':'')} onClick={()=>{loadWorkspace(w.id);setMobileMenu(false)}}><span className="workspace-dot" style={{background:w.color}}/>{w.name}</button>)}</nav><div className="sidebar-bottom"><div className="user-chip"><div className="avatar">{user.name.slice(0,1).toUpperCase()}</div><div className="user-meta"><strong>{user.name}</strong><small>{user.email}</small></div><button className="icon-button" onClick={signOut}><LogOut size={16}/></button></div></div></aside>
  {mobileMenu&&<button type="button" className="sidebar-backdrop" aria-label="Close navigation" onClick={()=>setMobileMenu(false)}/>}
  <main className="main-area"><header className="topbar"><button className="icon-button mobile-menu-button" aria-label="Toggle navigation" onClick={()=>{if(window.innerWidth>900)setDesktopSidebarOpen(value=>!value);else setMobileMenu(true);}}><Menu size={20}/></button><div className="breadcrumbs">Personal <span>/</span> <strong>{page==='Workspace'?activeWorkspace?.name:page}</strong></div><div className="top-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search tasks"/><kbd>⌘ K</kbd></div><button className="icon-button" onClick={()=>setPage('Notifications')}><Bell size={17}/></button><button className="avatar small-avatar">{user.name.slice(0,1).toUpperCase()}</button></div></header>
  <div className="page-content">{notice&&<div className="notice">{notice}<button onClick={()=>setNotice('')}><X size={14}/></button></div>}{activeLifePhases.length>0&&<section className="active-phase-banner"><div className="active-phase-banner-icon"><PauseCircle size={18}/></div><div className="active-phase-banner-copy"><span className="eyebrow">CURRENT LIFE PHASE</span><strong>{activeLifePhases.map(p=>p.label).join(' · ')}</strong><p>{activeLifePhases.map(p=>p.focus_area?'Main priority: '+p.focus_area:'Temporary priorities active').join(' · ')}</p><small>{pausedTaskCount+pausedRoutineCount} activities paused, {pausedTaskCount} tasks and {pausedRoutineCount} routines. {activeLifePhases.map(p=>'Until '+dateLabel(p.pause_until,{month:'short',day:'numeric',year:'numeric'})).join(' · ')}</small></div><button className="text-button" onClick={()=>setPage('Life Phases')}>View phase <ArrowRight size={14}/></button></section>}
+ {page==='Capture'&&<UniversalCapturePage workspaces={workspaces}/>}
  {page==='Jotter'&&<JotterPage workspaces={workspaces}/>}
  {page==='Thought Library'&&<ThoughtLibraryPage workspaces={workspaces}/>}
  {page==='Overview'&&<><div className="page-heading"><div><div className="eyebrow">{new Date().toLocaleDateString('en',{weekday:'long',timeZone:'Africa/Lagos'}).toUpperCase()}, {dateLabel(todayLocal(),{month:'long',day:'numeric'}).toUpperCase()}</div><h1>Good {new Date().toLocaleString('en',{hour:'numeric',hour12:true,timeZone:'Africa/Lagos'}).includes('AM')?'morning':new Date().getHours()<17?'afternoon':'evening'}, {user.name.split(' ')[0]}.</h1><p className="muted">Your work, responsibilities and routines in one place.</p></div><button className="primary-button" onClick={()=>openNewTask('')}><Plus size={17}/> Add a task</button></div><div className="overview-grid"><section className="panel"><div className="panel-heading"><div><span className="eyebrow">TODAY</span><h2>Your day at a glance</h2></div><button className="text-button" onClick={()=>setPage('My Day')}>Open My Day <ArrowRight size={14}/></button></div><div className="today-summary"><div className="summary-number">{todays.length.toString().padStart(2,'0')}</div><div><strong>tasks planned for today</strong><p className="muted">{routines.filter(r=>r.active&&!r.paused_until).length} active routines across your workspaces.</p></div></div>{todays.slice(0,5).map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>openEditTask(t)} onDelete={()=>removeTask(t)}/>)}{!todays.length&&<Empty icon={CalendarDays} title="Your day is clear" desc="Add tasks with a planned date to see them here."/>}</section><section className="panel progress-panel"><span className="eyebrow">YOUR MOMENTUM</span><h2>Progress across your work</h2><div className="progress-ring-wrap"><div className="progress-ring" style={{'--progress':(tasks.length?completed/tasks.length*100:0)+'%'} as React.CSSProperties}><div><strong>{tasks.length?Math.round(completed/tasks.length*100):0}%</strong><span>completed</span></div></div></div><div className="progress-stats"><div><strong>{completed}</strong><span>Completed</span></div><div><strong>{activeTasks.length}</strong><span>Open tasks</span></div></div></section></div><div className="section-heading"><h2>Your workspaces</h2><button className="text-button" onClick={()=>setPage('Workspaces')}>Manage spaces <ArrowRight size={14}/></button></div><div className="workspace-grid">{workspaces.map(w=><button className="workspace-card" key={w.id} onClick={()=>loadWorkspace(w.id)}><span className="workspace-dot large" style={{background:w.color}}/><strong>{w.name}</strong><span className="muted">{tasks.filter(t=>t.workspace_id===w.id).length} tasks</span><ArrowRight size={16}/></button>)}</div></>}
@@ -477,6 +478,77 @@ function AcademicPlanner({workspaces,onRefresh}:{workspaces:Workspace[];onRefres
  </div>;
 }
 
+
+function UniversalCapturePage({workspaces}:{workspaces:Workspace[]}){
+ const [body,setBody]=useState(''),[workspaceId,setWorkspaceId]=useState(''),[busy,setBusy]=useState(false),[implementing,setImplementing]=useState(false),[noteId,setNoteId]=useState(''),[suggestions,setSuggestions]=useState<any[]>([]),[summary,setSummary]=useState(''),[analysisMode,setAnalysisMode]=useState(''),[notice,setNotice]=useState('');
+ async function analyse(){
+  if(!body.trim())return;setBusy(true);setNotice('');
+  try{const d=await json('/api/capture/analyse',post({body,workspaceId:workspaceId||null}));setNoteId(d.noteId||'');setSuggestions(d.suggestions||[]);setSummary(d.summary||'Your original entry has been saved in Jotter.');setAnalysisMode(d.analysisMode||'unavailable');setNotice('Your original entry has been saved in Jotter under Quick Capture.');}
+  catch(e:any){setNotice(e.message||'Could not save this capture.');}
+  finally{setBusy(false);}
+ }
+ function update(i:number,changes:any){setSuggestions(old=>old.map((x,j)=>j===i?{...x,...changes}:x));}
+ async function implement(){
+  const chosen=suggestions.filter(x=>x.approved);if(!chosen.length)return;
+  if(chosen.some(x=>x.kind==='record'&&!x.workspaceId)){setNotice('Choose a workspace for every record before implementing.');return;}
+  setImplementing(true);let created=0;const errors:any[]=[];
+  for(const item of chosen){
+   try{
+    if(item.kind==='thought'){
+     const firstThought=!suggestions.some(x=>x.kind==='thought'&&x.created);
+     await json('/api/thoughts',post({title:item.title,originalText:item.body,entryType:item.entryType,stage:'exploring',workspaceId:item.workspaceId||null,sourceNoteId:firstThought?noteId:null}));
+    }else if(item.kind==='record'){
+     await json('/api/workspaces/'+item.workspaceId+'/records',post({title:item.title,body:item.body,recordType:item.recordType}));
+    }else{
+     await json('/api/tasks',post({title:item.title,details:item.body,plannedDate:item.plannedDate||todayLocal(),workspaceId:item.workspaceId||null,priority:item.priority||'medium',status:'not_started'}));
+    }
+    created++;setSuggestions(old=>old.map(x=>x.id===item.id?{...x,approved:false,created:true}:x));
+   }catch(e:any){errors.push(item.title+': '+(e.message||'Could not create item.'));}
+  }
+  setNotice(created+' item(s) added to Personal OS.'+(errors.length?' '+errors.length+' item(s) need attention: '+errors.join(' | '):''));
+  setImplementing(false);
+ }
+ const selected=suggestions.filter(x=>x.approved&&!x.created).length;
+ return <div className="universal-capture">
+  <div className="page-heading"><div><span className="eyebrow">ONE PLACE TO START</span><h1>Universal Capture</h1><p className="muted">Write or speak freely. Personal OS will help organise what you meant, while keeping your original entry safe.</p></div></div>
+  {notice&&<div className="capture-notice">{notice}<button onClick={()=>setNotice('')}><X size={14}/></button></div>}
+  <section className="capture-writing-panel">
+   <div className="capture-writing-top"><div><span className="eyebrow">YOUR ROUGH SPACE</span><h2>What is on your mind?</h2><p>Ideas, questions, observations, opportunities, events, decisions, research or things to do.</p></div><span className="capture-spark"><Sparkles size={20}/></span></div>
+   <VoiceInput prompt="Transcribe the user's complete thought accurately. Preserve the original wording, names, dates, amounts, questions, examples and details. Do not summarise, organise or rewrite." onText={text=>setBody(old=>(old?old+'\n':'')+text)}/>
+   <textarea className="capture-input" rows={9} value={body} onChange={e=>setBody(e.target.value)} placeholder={"I have been thinking about...
+
+Something I noticed...
+
+An opportunity I want to explore...
+
+An event or date I need to remember...
+
+A task I need to do..."} />
+   <div className="capture-writing-footer"><label>Where does this belong, optional<select value={workspaceId} onChange={e=>setWorkspaceId(e.target.value)}><option value="">Let Personal OS suggest, or keep it personal</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label><button className="primary-button" disabled={busy||!body.trim()} onClick={analyse}><Sparkles size={15}/>{busy?'Saving and organising...':'Save and organise'}</button></div>
+   <p className="capture-preserve-note"><Check size={13}/> Your original entry is saved in Jotter before suggestions appear. Suggestions never change your tasks or records until you approve them.</p>
+  </section>
+  {suggestions.length>0&&<section className="capture-review">
+   <div className="capture-review-heading"><div><span className="eyebrow">REVIEW YOUR ENTRY</span><h2>Suggested organisation</h2><p>{summary}</p></div><span className="capture-ai-tag">{analysisMode==='ai'?'AI suggestions':'Saved original'}</span></div>
+   <div className="capture-original"><span>YOUR ORIGINAL ENTRY</span><p>{body}</p><small>Saved in Jotter · Quick Capture</small></div>
+   {suggestions.map((item:any,i:number)=><article className={'capture-suggestion '+(item.created?'is-created':'')} key={item.id}>
+    <div className="capture-suggestion-head"><label><input type="checkbox" checked={!!item.approved&&!item.created} disabled={item.created} onChange={e=>update(i,{approved:e.target.checked})}/>{item.created?'Added':'Include this suggestion'}</label><span className={'capture-kind kind-'+item.kind}>{item.kind==='thought'?'Thought':item.kind==='record'?'Workspace record':'Task'}</span></div>
+    <label className="capture-field">Title<input value={item.title} onChange={e=>update(i,{title:e.target.value})} disabled={item.created}/></label>
+    <label className="capture-field">{item.kind==='thought'?'Develop this thought':item.kind==='record'?'Record details':'Task details'}<textarea rows={3} value={item.body} onChange={e=>update(i,{body:e.target.value})} disabled={item.created}/></label>
+    <div className="capture-suggestion-fields">
+     {item.kind==='thought'&&<label>Thought type<select value={item.entryType} onChange={e=>update(i,{entryType:e.target.value})} disabled={item.created}>{['idea','question','observation','possibility','decision','research','other'].map(x=><option key={x} value={x}>{x[0].toUpperCase()+x.slice(1)}</option>)}</select></label>}
+     {item.kind==='record'&&<label>Record type<select value={item.recordType} onChange={e=>update(i,{recordType:e.target.value})} disabled={item.created}>{['event','opportunity','contact','decision','research','observation','reference','note'].map(x=><option key={x} value={x}>{x[0].toUpperCase()+x.slice(1)}</option>)}</select></label>}
+     <label>Workspace<select value={item.workspaceId||''} onChange={e=>update(i,{workspaceId:e.target.value||null})} disabled={item.created}><option value="">Personal / unassigned</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+     {item.kind==='task'&&<><label>Planned date<input type="date" value={item.plannedDate||''} onChange={e=>update(i,{plannedDate:e.target.value||null})} disabled={item.created}/></label><label>Priority<select value={item.priority||'medium'} onChange={e=>update(i,{priority:e.target.value})} disabled={item.created}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label></>}
+    </div>
+    {item.reason&&<p className="capture-reason">{item.reason}</p>}
+    {item.sourceEvidence&&<p className="capture-evidence">From your entry: “{item.sourceEvidence}”</p>}
+    <small className="capture-confidence">Confidence: {item.confidence||'medium'}{item.kind==='record'&&!item.workspaceId?' · Choose a workspace before adding this record.':''}</small>
+   </article>)}
+   <div className="capture-implement-bar"><span>{selected} suggestion(s) selected. {suggestions.filter(x=>x.created).length} already added.</span><button className="primary-button" disabled={implementing||!selected} onClick={implement}><Check size={15}/>{implementing?'Adding selected items...':'Implement selected suggestions'}</button></div>
+  </section>}
+  {!suggestions.length&&noteId&&<section className="capture-saved-state"><Check size={18}/><div><strong>Your entry is safe in Jotter</strong><p>Personal OS could not confidently separate it into suggestions this time. You can find the original under Quick Capture and organise it later.</p><button className="text-button" onClick={()=>setPage('Jotter')}>Open Jotter <ArrowRight size={13}/></button></div></section>}
+ </div>;
+}
 
 function ThoughtLibraryPage({workspaces,initialWorkspaceId}:{workspaces:Workspace[];initialWorkspaceId?:string}){
  const [scope,setScope]=useState(initialWorkspaceId||'all'),[thoughts,setThoughts]=useState<any[]>([]),[selected,setSelected]=useState<any>(null),[updates,setUpdates]=useState<any[]>([]);
