@@ -1089,7 +1089,7 @@ app.post('/api/context/suggestions',async(c)=>{
  return c.json({suggestions,lifeMap:typeof lifeMap!=='undefined'?lifeMap:null,analysedEntries:stored.length,usedSavedContext:stored.length>0,analysisMode,analysisSummary,clarifyingQuestions});
 });
 app.post('/api/context/suggestions/implement',async(c)=>{
- const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions:[];
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions.slice(0,50):[];
  if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);
  let created=0,skipped=0;
  const [existingTasks,existingRoutines,existingProjects,workspaceRows]=await Promise.all([
@@ -1100,11 +1100,16 @@ app.post('/api/context/suggestions/implement',async(c)=>{
  ]);
  const workspaceByName=new Map((workspaceRows.results||[]).map((x:any)=>[String(x.name||'').toLowerCase(),String(x.id)]));
  const normaliseTitle=(value:string)=>value.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
- for(const item of items){const title=String(item.title||'').trim();if(!title)continue;
+ const seen:Record<string,Set<string>>={task:new Set((existingTasks.results||[]).map((x:any)=>normaliseTitle(String(x.title||'')))),routine:new Set((existingRoutines.results||[]).map((x:any)=>normaliseTitle(String(x.title||'')))),project:new Set((existingProjects.results||[]).map((x:any)=>normaliseTitle(String(x.title||''))))};
+ for(const item of items){const title=String(item.title||'').trim();if(!title||title.length>240){skipped++;continue;}
+  const kind=item.kind==='routine'?'routine':item.kind==='project'?'project':'task';
   const itemWorkspaceId=b.workspaceId||workspaceByName.get(String(item.workspaceKey||'').toLowerCase())||null;
-  const pool=item.kind==='routine'?existingRoutines:item.kind==='project'?existingProjects:existingTasks;
-  const candidate=normaliseTitle(title),duplicate=(pool.results||[]).some((x:any)=>normaliseTitle(String(x.title||''))===candidate);
+  const candidate=normaliseTitle(title),duplicate=seen[kind].has(candidate);
   if(duplicate){skipped++;continue;}
+  if(itemWorkspaceId&&!Array.from(workspaceByName.values()).includes(itemWorkspaceId)){skipped++;continue;}
+  if(item.kind==='routine'&&item.frequency==='weekly'&&(!Array.isArray(item.weekdays)||!item.weekdays.some((d:any)=>Number.isInteger(d)&&d>=0&&d<=6))){skipped++;continue;}
+  if(item.kind==='routine'&&item.scheduledTime!=null&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(item.scheduledTime))){skipped++;continue;}
+  if(item.kind==='task'&&item.plannedDate&&!isValidDateOnly(item.plannedDate)){skipped++;continue;}
   const id=crypto.randomUUID();
   if(item.kind==='routine'){
    const frequency=['daily','weekly','monthly','custom'].includes(item.frequency)?item.frequency:'daily';
@@ -1113,7 +1118,7 @@ app.post('/api/context/suggestions/implement',async(c)=>{
   }
   else if(item.kind==='project'){await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status) VALUES(?,?,?,?,?,?)').bind(id,u.id,itemWorkspaceId,title,item.description||null,'active').run();}
   else {await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,itemWorkspaceId,title,item.description||null,'not_started',['low','medium','high','urgent'].includes(item.priority)?item.priority:'medium',item.plannedDate||null).run();await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value) VALUES(?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title).run();}
-  created++;
+  created++;seen[kind].add(candidate);
  }
  return c.json({ok:true,created,skipped});
 });
