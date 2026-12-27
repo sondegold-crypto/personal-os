@@ -514,15 +514,7 @@ function UniversalCapturePage({workspaces,setPage}:{workspaces:Workspace[];setPa
   <section className="capture-writing-panel">
    <div className="capture-writing-top"><div><span className="eyebrow">YOUR ROUGH SPACE</span><h2>What is on your mind?</h2><p>Ideas, questions, observations, opportunities, events, decisions, research or things to do.</p></div><span className="capture-spark"><Sparkles size={20}/></span></div>
    <VoiceInput prompt="Transcribe the user's complete thought accurately. Preserve the original wording, names, dates, amounts, questions, examples and details. Do not summarise, organise or rewrite." onText={text=>setBody(old=>(old?old+'\n':'')+text)}/>
-   <textarea className="capture-input" rows={9} value={body} onChange={e=>setBody(e.target.value)} placeholder={"I have been thinking about...
-
-Something I noticed...
-
-An opportunity I want to explore...
-
-An event or date I need to remember...
-
-A task I need to do..."} />
+   <textarea className="capture-input" rows={9} value={body} onChange={e=>setBody(e.target.value)} placeholder={"I have been thinking about...\n\nSomething I noticed...\n\nAn opportunity I want to explore...\n\nAn event or date I need to remember...\n\nA task I need to do..."} />
    <div className="capture-writing-footer"><label>Where does this belong, optional<select value={workspaceId} onChange={e=>setWorkspaceId(e.target.value)}><option value="">Let Personal OS suggest, or keep it personal</option>{workspaces.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label><button className="primary-button" disabled={busy||!body.trim()} onClick={analyse}><Sparkles size={15}/>{busy?'Saving and organising...':'Save and organise'}</button></div>
    <p className="capture-preserve-note"><Check size={13}/> Your original entry is saved in Jotter before suggestions appear. Suggestions never change your tasks or records until you approve them.</p>
   </section>
