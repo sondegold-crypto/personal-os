@@ -261,6 +261,57 @@ app.delete('/api/jotter/notes/:id',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);await c.env.DB.prepare('DELETE FROM jotter_notes WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});
 });
 
+/* Universal Capture, preserve first and propose organisation for review */
+app.post('/api/capture/analyse',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ await ensureJotterSchema(c.env.DB);await ensureThoughtLibrarySchema(c.env.DB);
+ const b=await c.req.json<any>(),body=String(b.body||'').trim(),wid=b.workspaceId||null;
+ if(!body)return c.json({error:'Write or dictate something before capturing it.'},400);
+ if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Workspace not found.'},404);
+ const workspace=wid?await c.env.DB.prepare('SELECT name FROM workspaces WHERE id=? AND user_id=?').bind(wid,u.id).first<any>():null;
+ const sectionName='Quick Capture';
+ let section=await c.env.DB.prepare('SELECT id FROM jotter_sections WHERE user_id=? AND name=? AND workspace_id IS ?').bind(u.id,sectionName,wid).first<any>();
+ if(!section){const sectionId=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO jotter_sections(id,user_id,name,workspace_id) VALUES(?,?,?,?)').bind(sectionId,u.id,sectionName,wid).run();section={id:sectionId};}
+ const firstLine=body.split('\n')[0].trim().slice(0,150),noteTitle=firstLine||'Quick capture';
+ const noteId=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO jotter_notes(id,user_id,section_id,title,body) VALUES(?,?,?,?,?)').bind(noteId,u.id,section.id,noteTitle,body).run();
+ const {results:workspaces}=await c.env.DB.prepare('SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name').bind(u.id).all();
+ const {results:context}=await c.env.DB.prepare('SELECT title,body,workspace_id FROM context_entries WHERE user_id=? AND (? IS NULL OR workspace_id IS NULL OR workspace_id=?) ORDER BY updated_at DESC LIMIT 20').bind(u.id,wid,wid).all();
+ const {results:existing}=await c.env.DB.prepare('SELECT title,workspace_id,status FROM tasks WHERE user_id=? AND status NOT IN (\'completed\',\'cancelled\') ORDER BY updated_at DESC LIMIT 80').bind(u.id).all();
+ let suggestions:any[]=[],analysisMode='unavailable',summary='Your original entry has been saved in Jotter. AI organisation is unavailable right now.';
+ if(c.env.AI){
+  try{
+   const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
+    {role:'system',content:[
+     'You are the Universal Capture organiser inside Personal OS. Read one messy free-form entry and propose a small set of useful ways to preserve and organise it.',
+     'Do not assume every sentence is a task. Classify each distinct useful item as thought, record or task.',
+     'thought is for ideas, questions, observations, possibilities, decisions, research notes and developing concepts. It can belong to a workspace or remain personal.',
+     'record is for factual workspace information such as events, contacts, opportunities, decisions, research, observations, references or meeting notes. A record must belong to one of the supplied workspaces. If no workspace clearly fits, use thought instead.',
+     'task is only for a concrete next action the user has committed to. Do not invent a deadline, date, priority or duration. Leave dates null unless explicitly stated.',
+     'Preserve the meaning and named details. Keep the original wording in sourceEvidence. Do not invent facts, names, dates, commitments, workspace names or relationships.',
+     'Use supplied workspace ids only. Choose the selected workspace if it fits; otherwise choose another supplied workspace only when the entry clearly belongs there. Leave workspaceId null when uncertain.',
+     'Check existing open tasks and avoid proposing duplicates. If a new action may already exist, omit it or explain uncertainty in the summary.',
+     'A single entry may contain several genuinely distinct items, but return no more than 8 suggestions. Prefer fewer, well-separated suggestions over splitting every sentence.',
+     'Return only JSON: {"summary":"short explanation","suggestions":[{"kind":"thought|record|task","title":"short useful title","body":"editable description or preserved detail","entryType":"idea|question|observation|possibility|decision|research|other","recordType":"event|opportunity|contact|decision|research|observation|reference|note","workspaceId":"supplied id or null","plannedDate":"YYYY-MM-DD or null","priority":"low|medium|high|urgent","sourceEvidence":"short exact phrase from the entry","reason":"why this category fits","confidence":"high|medium|low"}]}'
+    ].join(' ')},
+    {role:'user',content:JSON.stringify({entry:body,selectedWorkspace:workspace?{id:wid,name:workspace.name}:null,workspaces:workspaces||[],relevantSavedContext:(context||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,450),workspaceId:x.workspace_id})),existingOpenTasks:existing||[]})}
+   ],temperature:0.1,max_tokens:2200,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
+   const parsed=parseAIJson(result),validWorkspaceIds=new Set((workspaces||[]).map((x:any)=>x.id));
+   suggestions=(Array.isArray(parsed.suggestions)?parsed.suggestions:[]).slice(0,8).map((x:any)=>{
+    const kind=['thought','record','task'].includes(x.kind)?x.kind:'thought';
+    const entryType=['idea','question','observation','possibility','decision','research','other'].includes(x.entryType)?x.entryType:'idea';
+    const recordType=['event','opportunity','contact','decision','research','observation','reference','note'].includes(x.recordType)?x.recordType:'note';
+    const workspaceId=validWorkspaceIds.has(x.workspaceId)?x.workspaceId:(wid||null);
+    const plannedDate=typeof x.plannedDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x.plannedDate)?x.plannedDate:null;
+    return {id:crypto.randomUUID(),kind,title:String(x.title||'').trim().slice(0,180),body:String(x.body||x.title||'').trim().slice(0,4000),entryType,recordType,workspaceId,plannedDate,priority:['low','medium','high','urgent'].includes(x.priority)?x.priority:'medium',sourceEvidence:String(x.sourceEvidence||'').slice(0,400),reason:String(x.reason||'').slice(0,500),confidence:['high','medium','low'].includes(x.confidence)?x.confidence:'medium',approved:false};
+   }).filter((x:any)=>x.title.length>=2&&x.body.length>0&&!(x.kind==='record'&&!x.workspaceId));
+   if(suggestions.length){analysisMode='ai';summary=String(parsed.summary||'Your entry has been organised into reviewable suggestions.');}
+   else summary=String(parsed.summary||'Your original entry is saved. No separate items were clear enough to suggest.');
+  }catch{summary='Your original entry is saved in Jotter. AI could not organise it this time, so nothing has been suggested.';}
+ }
+ return c.json({noteId,sectionId:section.id,workspaceId:wid,analysisMode,summary,suggestions,message:'Your original entry is saved. Review each suggestion before creating anything.'},201);
+});
+
 /* Thought Library, structured development records linked to workspace context */
 app.get('/api/thoughts',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
