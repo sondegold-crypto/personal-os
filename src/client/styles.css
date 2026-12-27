@@ -709,3 +709,20 @@ body{background:var(--os-paper)}
  .capture-implement-bar{align-items:stretch;flex-direction:column}
  .capture-implement-bar>.primary-button{width:100%}
 }
+
+
+/* Workspace records, with event and reference details visible at a glance */
+.record-card-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.record-type-chip,.record-status-chip{display:inline-flex;align-items:center;padding:5px 9px;border-radius:30px;font-size:9px;font-weight:700;text-transform:capitalize}
+.record-type-chip{background:#E9EDE3;color:#5E7756}
+.record-type-event,.record-type-meeting{background:#F5EBD7;color:#8A7040}
+.record-type-opportunity{background:#EAE5F1;color:#75618B}
+.record-type-decision{background:#E2ECE9;color:#54756D}
+.record-type-research,.record-type-reference{background:#E5EAF2;color:#5E7591}
+.record-status-chip{background:#F2F0E9;color:#8A8372;font-weight:500}
+.record-event-meta{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin:12px 0;color:#78836F}
+.record-event-meta span{display:inline-flex;align-items:center;gap:5px;font-size:10px}
+.record-external-link{display:inline-flex;align-items:center;gap:6px;margin:2px 0 10px;color:#617B58;text-decoration:none;font-size:10px;font-weight:600}
+.record-external-link:hover{text-decoration:underline}
+.record-card>h3{font:600 17px 'Playfair Display',serif;color:#354236;margin:9px 0}
+.record-card>p{font-size:11px;line-height:1.7;color:#778074;white-space:pre-wrap}
