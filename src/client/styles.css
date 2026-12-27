@@ -862,3 +862,11 @@ body{background:var(--os-paper)}
  .workspace-project-entry{align-items:flex-start}
  .workspace-project-entry>span{white-space:nowrap}
 }
+
+/* Workspace customisation */
+.workspace-heading-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.workspace-settings-form>p{line-height:1.6;margin:0 0 8px}
+.workspace-module-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+.workspace-module-option{display:flex!important;align-items:center;gap:10px;padding:12px 13px;border:1px solid var(--line,#e7e4dc);border-radius:12px;background:var(--surface,#fff);font-weight:500}
+.workspace-module-option input{width:16px;height:16px;accent-color:var(--green,#4A6444)}
+@media(max-width:600px){.workspace-heading-actions{width:100%}.workspace-heading-actions button{flex:1}.workspace-module-options{grid-template-columns:1fr}}
