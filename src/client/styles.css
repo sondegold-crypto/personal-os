@@ -737,3 +737,27 @@ body{background:var(--os-paper)}
 .thought-link-row>span{font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted,#777);min-width:4.2rem}
 .thought-link-row strong{font-size:.86rem;font-weight:600;flex:1;min-width:0;overflow-wrap:anywhere}
 @media(max-width:600px){.thought-link-add{align-items:stretch;flex-direction:column}.thought-link-add select,.thought-link-add button{width:100%}}
+
+
+/* Workspace timeline: distinguish saved history from future dates */
+.activity-filter-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0 0 16px;padding:4px;border-radius:11px;background:#F4F2EB;width:max-content;max-width:100%}
+.activity-filter-bar button{border:0;border-radius:8px;padding:8px 11px;background:transparent;color:#7C8378;font:500 10px 'DM Sans',sans-serif;cursor:pointer}
+.activity-filter-bar button.active{background:#FFFEFB;color:#4A6444;box-shadow:0 1px 4px rgba(40,50,38,.08);font-weight:700}
+.activity-timeline{display:grid;gap:0}
+.activity-item{display:grid;grid-template-columns:12px minmax(0,1fr);gap:12px;position:relative;padding:0 0 17px}
+.activity-item:not(:last-child):before{content:'';position:absolute;left:5px;top:13px;bottom:0;width:1px;background:#E8E6DC}
+.activity-dot{width:10px;height:10px;border-radius:50%;background:#9BAC91;border:2px solid #F2F5EF;box-shadow:0 0 0 1px #D8E1D2;margin-top:3px;z-index:1}
+.activity-item-content{min-width:0;padding:0 0 13px;border-bottom:1px solid #F0EEE7}
+.activity-item:last-child .activity-item-content{border-bottom:0}
+.activity-item-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:5px}
+.activity-kind{display:inline-flex;padding:4px 8px;border-radius:20px;background:#E9EDE3;color:#607857;font-size:9px;font-weight:700}
+.activity-kind.kind-thought,.activity-kind.kind-thought_update{background:#EAE6F1;color:#78668C}
+.activity-kind.kind-record{background:#F4EBD8;color:#8B7448}
+.activity-kind.kind-project{background:#E5EAF2;color:#5E7591}
+.activity-kind.kind-task{background:#E5ECE4;color:#55734F}
+.activity-kind.kind-routine{background:#F3E6E8;color:#986D76}
+.activity-item-top>small{font-size:9px;color:#969B91;text-align:right}
+.activity-item-content>strong{display:block;font:600 15px 'Playfair Display',serif;color:#3B493B;overflow-wrap:anywhere}
+.activity-item-content>p{font-size:10px;line-height:1.65;color:#7B8378;margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.activity-scheduled-date{display:inline-flex;margin-top:8px;padding:5px 8px;border-radius:7px;background:#F7F1E4;color:#8A754B;font-size:9px}
+@media(max-width:600px){.activity-filter-bar{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.activity-filter-bar button{padding:9px 5px}.activity-item-top{align-items:flex-start;flex-direction:column}.activity-item-top>small{text-align:left}}
