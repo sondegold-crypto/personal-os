@@ -261,6 +261,75 @@ app.delete('/api/jotter/notes/:id',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureJotterSchema(c.env.DB);await c.env.DB.prepare('DELETE FROM jotter_notes WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();return c.json({ok:true});
 });
 
+/* Thought Library, structured development records linked to workspace context */
+app.get('/api/thoughts',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const wid=c.req.query('workspaceId'),archived=c.req.query('archived')==='1',q=String(c.req.query('q')||'').trim().slice(0,160);
+ const clauses=['t.user_id=?',archived?'t.archived_at IS NOT NULL':'t.archived_at IS NULL'],values:any[]=[u.id];
+ if(wid){clauses.push('t.workspace_id=?');values.push(wid);}
+ if(q){clauses.push('(t.title LIKE ? OR t.original_text LIKE ? OR t.summary LIKE ? OR t.tags LIKE ?)');const term='%'+q+'%';values.push(term,term,term,term);}
+ const {results}=await c.env.DB.prepare('SELECT t.*,w.name AS workspace_name,(SELECT COUNT(*) FROM thought_updates u WHERE u.thought_id=t.id AND u.user_id=t.user_id) AS update_count FROM thoughts t LEFT JOIN workspaces w ON w.id=t.workspace_id WHERE '+clauses.join(' AND ')+' ORDER BY t.updated_at DESC').bind(...values).all();
+ return c.json({thoughts:results||[]});
+});
+app.post('/api/thoughts',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const b=await c.req.json<any>(),workspaceId=b.workspaceId||null,originalText=String(b.originalText||'').trim();
+ if(!originalText)return c.json({error:'Write the original thought before saving it.'},400);
+ if(workspaceId&&!await ownsWorkspace(c,u.id,workspaceId))return c.json({error:'Workspace not found.'},404);
+ const sourceNoteId=b.sourceNoteId||null;
+ if(sourceNoteId&&!await c.env.DB.prepare('SELECT id FROM jotter_notes WHERE id=? AND user_id=?').bind(sourceNoteId,u.id).first())return c.json({error:'The source Jotter note could not be found.'},404);
+ const title=String(b.title||originalText.split('\n')[0]||'Untitled thought').trim().slice(0,180)||'Untitled thought';
+ const allowedTypes=['idea','question','observation','possibility','decision','research','other'],allowedStages=['exploring','developing','testing','active','on_hold'];
+ const entryType=allowedTypes.includes(b.entryType)?b.entryType:'idea',stage=allowedStages.includes(b.stage)?b.stage:'exploring';
+ const tags=Array.isArray(b.tags)?b.tags.map((x:any)=>String(x).trim()).filter(Boolean).slice(0,30):[];
+ const id=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO thoughts(id,user_id,workspace_id,source_note_id,title,original_text,summary,entry_type,stage,tags) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,workspaceId,sourceNoteId,title,originalText,String(b.summary||''),entryType,stage,JSON.stringify(tags)).run();
+ return c.json({thought:{id,workspace_id:workspaceId,source_note_id:sourceNoteId,title,original_text:originalText,summary:String(b.summary||''),entry_type:entryType,stage,tags:JSON.stringify(tags),update_count:0}},201);
+});
+app.patch('/api/thoughts/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const id=c.req.param('id'),b=await c.req.json<any>(),old=await c.env.DB.prepare('SELECT id FROM thoughts WHERE id=? AND user_id=?').bind(id,u.id).first();
+ if(!old)return c.json({error:'Thought not found.'},404);
+ const sets:string[]=[],values:any[]=[];
+ if(b.title!==undefined){const title=String(b.title||'').trim();if(!title)return c.json({error:'A title is required.'},400);sets.push('title=?');values.push(title.slice(0,180));}
+ if(b.summary!==undefined){sets.push('summary=?');values.push(String(b.summary||''));}
+ if(b.entryType!==undefined){if(!['idea','question','observation','possibility','decision','research','other'].includes(b.entryType))return c.json({error:'Choose a valid thought type.'},400);sets.push('entry_type=?');values.push(b.entryType);}
+ if(b.stage!==undefined){if(!['exploring','developing','testing','active','on_hold'].includes(b.stage))return c.json({error:'Choose a valid development stage.'},400);sets.push('stage=?');values.push(b.stage);}
+ if(b.tags!==undefined){const tags=Array.isArray(b.tags)?b.tags.map((x:any)=>String(x).trim()).filter(Boolean).slice(0,30):[];sets.push('tags=?');values.push(JSON.stringify(tags));}
+ if(b.workspaceId!==undefined){const wid=b.workspaceId||null;if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Workspace not found.'},404);sets.push('workspace_id=?');values.push(wid);}
+ if(!sets.length)return c.json({error:'No changes supplied.'},400);
+ sets.push('updated_at=CURRENT_TIMESTAMP');values.push(id,u.id);
+ await c.env.DB.prepare('UPDATE thoughts SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...values).run();return c.json({ok:true});
+});
+app.get('/api/thoughts/:id/updates',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const id=c.req.param('id'),thought=await c.env.DB.prepare('SELECT id FROM thoughts WHERE id=? AND user_id=?').bind(id,u.id).first();if(!thought)return c.json({error:'Thought not found.'},404);
+ const {results}=await c.env.DB.prepare('SELECT * FROM thought_updates WHERE thought_id=? AND user_id=? ORDER BY created_at DESC').bind(id,u.id).all();return c.json({updates:results||[]});
+});
+app.post('/api/thoughts/:id/updates',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const id=c.req.param('id'),thought=await c.env.DB.prepare('SELECT id FROM thoughts WHERE id=? AND user_id=? AND archived_at IS NULL').bind(id,u.id).first();if(!thought)return c.json({error:'Thought not found or archived.'},404);
+ const b=await c.req.json<any>(),body=String(b.body||'').trim();if(!body)return c.json({error:'Write an update before saving it.'},400);
+ const type=['update','question','observation','decision','research'].includes(b.updateType)?b.updateType:'update',updateId=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO thought_updates(id,user_id,thought_id,update_type,body) VALUES(?,?,?,?,?)').bind(updateId,u.id,id,type,body).run();
+ await c.env.DB.prepare('UPDATE thoughts SET updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(id,u.id).run();
+ return c.json({update:{id:updateId,thought_id:id,update_type:type,body,created_at:new Date().toISOString()}},201);
+});
+app.patch('/api/thoughts/:id/archive',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const r=await c.env.DB.prepare('UPDATE thoughts SET archived_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND archived_at IS NULL').bind(c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true,archived:true}):c.json({error:'Active thought not found.'},404);
+});
+app.patch('/api/thoughts/:id/restore',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);
+ const r=await c.env.DB.prepare('UPDATE thoughts SET archived_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND archived_at IS NOT NULL').bind(c.req.param('id'),u.id).run();return r.meta.changes?c.json({ok:true,archived:false}):c.json({error:'Archived thought not found.'},404);
+});
+app.delete('/api/thoughts/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureThoughtLibrarySchema(c.env.DB);const id=c.req.param('id');
+ await c.env.DB.prepare('DELETE FROM thought_updates WHERE thought_id=? AND user_id=?').bind(id,u.id).run();
+ await c.env.DB.prepare('DELETE FROM thought_links WHERE thought_id=? AND user_id=?').bind(id,u.id).run();
+ await c.env.DB.prepare('DELETE FROM thoughts WHERE id=? AND user_id=?').bind(id,u.id).run();return c.json({ok:true});
+});
+
 // Projects
 app.get('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM projects WHERE user_id=? AND workspace_id=? ORDER BY created_at DESC':'SELECT * FROM projects WHERE user_id=? ORDER BY created_at DESC';const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({projects:results});});
 app.post('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>(),title=String(b.title||'').trim(),status=['active','on_hold','completed','cancelled'].includes(b.status)?b.status:'active',startDate=b.startDate||null,targetDate=b.targetDate||null;if(!title||title.length>240)return c.json({error:'Enter a project title under 240 characters.'},400);if(startDate&&!isValidDateOnly(startDate)||targetDate&&!isValidDateOnly(targetDate))return c.json({error:'Enter valid project dates.'},400);if(startDate&&targetDate&&startDate>targetDate)return c.json({error:'The target date cannot be before the start date.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status,start_date,target_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,String(b.description||'').slice(0,5000)||null,status,startDate,targetDate).run();return c.json({project:{id,title,workspace_id:b.workspaceId||null,status}},201);});
@@ -341,6 +410,14 @@ async function ensureJotterSchema(db:any){
  await db.prepare('CREATE INDEX IF NOT EXISTS jotter_notes_archive_idx ON jotter_notes(user_id,archived_at,updated_at DESC)').run();
 }
 
+async function ensureThoughtLibrarySchema(db:any){
+ await db.prepare("CREATE TABLE IF NOT EXISTS thoughts (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,source_note_id TEXT REFERENCES jotter_notes(id) ON DELETE SET NULL,title TEXT NOT NULL,original_text TEXT NOT NULL,summary TEXT NOT NULL DEFAULT '',entry_type TEXT NOT NULL DEFAULT 'idea',stage TEXT NOT NULL DEFAULT 'exploring',tags TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,archived_at TEXT)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS thoughts_user_updated_idx ON thoughts(user_id,updated_at DESC)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS thoughts_workspace_stage_idx ON thoughts(user_id,workspace_id,stage,updated_at DESC)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS thought_updates (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,thought_id TEXT NOT NULL REFERENCES thoughts(id) ON DELETE CASCADE,update_type TEXT NOT NULL DEFAULT 'update',body TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS thought_updates_lookup_idx ON thought_updates(user_id,thought_id,created_at DESC)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS thought_links (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,thought_id TEXT NOT NULL REFERENCES thoughts(id) ON DELETE CASCADE,related_type TEXT NOT NULL,related_id TEXT NOT NULL,label TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,thought_id,related_type,related_id))").run();
+}
 async function ensureYearPlannerSchema(db:any){
  const info=await db.prepare('PRAGMA table_info(goals)').all();
  const columns=new Set((info.results||[]).map((x:any)=>String(x.name)));
