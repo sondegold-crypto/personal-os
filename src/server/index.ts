@@ -915,13 +915,13 @@ app.post('/api/planning/implement',async(c)=>{
  const today=lagosDate(),weekEnd=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+6)).toISOString().slice(0,10);
  const dailyHours=Array.isArray(b.dailyHours)?Array.from({length:7},(_,i)=>{const v=b.dailyHours[i];return v===null||v===undefined||v===''?null:Number(v);}):Array(7).fill(null);
  if(dailyHours.some((v:number|null)=>v!==null&&(!Number.isFinite(v)||v<0||v>24)))return c.json({error:'Daily time limits must be between 0 and 24 hours.'},400);
+ const clockMinutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3,5));
  const [capacityTasks,capacityRoutines]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,planned_date,duration_minutes,start_time,end_time,status FROM tasks t WHERE user_id=? AND planned_date>=? AND planned_date<=? AND status NOT IN ('completed','cancelled') AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=t.user_id AND ap.activity_type='task' AND ap.activity_id=t.id AND ap.resumed_at IS NULL AND ap.pause_until>=?)").bind(u.id,today,weekEnd,today).all(),
   c.env.DB.prepare("SELECT r.* FROM routines r WHERE user_id=? AND active=1 AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=r.user_id AND ap.activity_type='routine' AND ap.activity_id=r.id AND ap.resumed_at IS NULL AND ap.pause_until>=?)").bind(u.id,today).all()
  ]);
  const dailyUsedMinutes=new Map<string,number>();
  for(let offset=0;offset<7;offset++){const date=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)).toISOString().slice(0,10);let minutes=(capacityTasks.results||[]).filter((t:any)=>t.planned_date===date).reduce((sum:number,t:any)=>sum+(Number(t.duration_minutes)||((t.start_time&&t.end_time)?Math.max(0,clockMinutes(t.end_time)-clockMinutes(t.start_time)):0)),0);minutes+=(capacityRoutines.results||[]).reduce((sum:number,r:any)=>sum+(routineOccursForPush(r,date)?Number(r.duration_minutes)||0:0),0);dailyUsedMinutes.set(date,minutes);}
- const clockMinutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3,5));
  const clockText=(v:number)=>String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0');
  const assertSlotFree=async(date:string,start:string,end:string,excludeTaskId:string|null=null)=>{
   if(!start||!end)return;
