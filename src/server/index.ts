@@ -886,7 +886,13 @@ app.post('/api/planning/implement',async(c)=>{
  if(!items.length)return c.json({error:'Select at least one schedule suggestion.'},400);
  let updated=0,created=0,linked=0,skipped=0,routinesCreated=0;
  const errors:any[]=[];
- const validTime=(v:any)=>v===null||v===undefined||v===''||(/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(v)));
+ const validTime=(v:any)=>v===null||v===undefined||v===''||/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v));
+ const validTimeRange=(start:any,end:any)=>{
+  if(!start&&!end)return true;
+  if(!start||!end)return false;
+  const toMinutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3,5));
+  return toMinutes(end)>toMinutes(start);
+ };
  const today=lagosDate();
  for(let index=0;index<items.length;index++){
   const item=items[index],itemId=String(item.id||index);
@@ -895,11 +901,12 @@ app.post('/api/planning/implement',async(c)=>{
    const title=String(item.title||'').trim();
    if(!title||title.length>240)throw new Error('Add a title between 1 and 240 characters.');
    if(!validTime(item.startTime)||!validTime(item.endTime)||!validTime(item.scheduledTime))throw new Error('A time must use 24-hour HH:MM format.');
+   if(!validTimeRange(item.startTime,item.endTime))throw new Error('End time must be later than start time, and both times must be provided together.');
    const duration=item.durationMinutes===null||item.durationMinutes===undefined?null:Number(item.durationMinutes);
    if(duration!==null&&(!Number.isInteger(duration)||duration<5||duration>600))throw new Error('Duration must be between 5 and 600 minutes.');
-   let workspaceId=item.workspaceId?String(item.workspaceId):null;
+   const workspaceId=item.workspaceId?String(item.workspaceId):null;
    if(workspaceId&&!await ownsWorkspace(c,u.id,workspaceId))throw new Error('The selected workspace is no longer available.');
-   let goalId=item.goalId?String(item.goalId):null;
+   const goalId=item.goalId?String(item.goalId):null;
    if(goalId){const goal=await c.env.DB.prepare("SELECT id FROM goals WHERE id=? AND user_id=? AND status='active'").bind(goalId,u.id).first();if(!goal)throw new Error('The linked goal is no longer available.');}
    if(item.action==='create_routine'){
     const frequency=['daily','weekly','monthly'].includes(item.frequency)?item.frequency:null;
@@ -910,9 +917,9 @@ app.post('/api/planning/implement',async(c)=>{
     const dup=await c.env.DB.prepare('SELECT id FROM routines WHERE user_id=? AND lower(title)=lower(?) AND active=1 LIMIT 1').bind(u.id,title).first();if(dup){skipped++;continue;}
     const weekdays=frequency==='monthly'?JSON.stringify({monthlyRule:item.monthlyRule||'date'}):JSON.stringify(frequency==='weekly'?days:[]);
     const routineId=crypto.randomUUID();
-    await c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(routineId,u.id,workspaceId,title,String(item.description||item.reason||'Created from weekly plan').slice(0,3000),frequency,1,weekdays,today,item.scheduledTime||null,duration,10).run();
-    if(goalId)await c.env.DB.prepare('INSERT OR IGNORE INTO goal_routine_links(id,user_id,goal_id,routine_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,goalId,routineId).run();
-    routinesCreated++;continue;
+    const statements=[c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(routineId,u.id,workspaceId,title,String(item.description||item.reason||'Created from weekly plan').slice(0,3000),frequency,1,weekdays,today,item.scheduledTime||null,duration,10)];
+    if(goalId)statements.push(c.env.DB.prepare('INSERT OR IGNORE INTO goal_routine_links(id,user_id,goal_id,routine_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,goalId,routineId));
+    await c.env.DB.batch(statements);routinesCreated++;continue;
    }
    const date=typeof item.plannedDate==='string'&&isValidDateOnly(item.plannedDate)?item.plannedDate:null;
    if(!date||date<today)throw new Error('Choose a valid date today or later.');
@@ -922,22 +929,32 @@ app.post('/api/planning/implement',async(c)=>{
     if(!old)throw new Error('The task is no longer active or could not be found.');
     const paused=await c.env.DB.prepare("SELECT id FROM activity_pauses WHERE user_id=? AND activity_type='task' AND activity_id=? AND resumed_at IS NULL AND pause_until>=?").bind(u.id,taskId,today).first();
     if(paused)throw new Error('This task is paused by an active life phase.');
+    const nextStart=item.startTime!==undefined?(item.startTime||null):old.start_time||null;
+    const nextEnd=item.endTime!==undefined?(item.endTime||null):old.end_time||null;
+    if(!validTimeRange(nextStart,nextEnd))throw new Error('End time must be later than start time, and both times must be provided together.');
+    const statements=[];
+    if(old.planned_date!==date)statements.push(c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'rescheduled',old.planned_date||'',date,String(item.reason||'Approved schedule plan').slice(0,500)));
     const sets=['planned_date=?','updated_at=CURRENT_TIMESTAMP'],vals:any[]=[date];
     if(item.startTime!==undefined){sets.push('start_time=?');vals.push(item.startTime||null);}
     if(item.endTime!==undefined){sets.push('end_time=?');vals.push(item.endTime||null);}
-    if(old.planned_date!==date)await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'rescheduled',old.planned_date||'',date,String(item.reason||'Approved schedule plan').slice(0,500)).run();
-    vals.push(old.id,u.id);await c.env.DB.prepare('UPDATE tasks SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();updated++;continue;
+    vals.push(old.id,u.id);
+    statements.push(c.env.DB.prepare('UPDATE tasks SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals));
+    await c.env.DB.batch(statements);updated++;continue;
    }
    if(title.length<3)throw new Error('Task titles must contain at least three characters.');
    const dup=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND lower(title)=lower(?) AND planned_date=? LIMIT 1').bind(u.id,title,date).first();if(dup){skipped++;continue;}
-   const id=crypto.randomUUID();
-   await c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,start_time,end_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,workspaceId,title,String(item.reason||'Preparation task suggested by schedule planner').slice(0,3000),'not_started',priorities.includes(item.priority)?item.priority:'medium',date,item.startTime||null,item.endTime||null,duration).run();
-   await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from approved schedule plan').run();created++;
-   if(goalId)await c.env.DB.prepare('INSERT OR IGNORE INTO goal_task_links(id,user_id,goal_id,task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,goalId,id).run();
+   const id=crypto.randomUUID(),statements=[];
+   statements.push(c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,start_time,end_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,workspaceId,title,String(item.reason||'Preparation task suggested by schedule planner').slice(0,3000),'not_started',priorities.includes(item.priority)?item.priority:'medium',date,item.startTime||null,item.endTime||null,duration));
+   statements.push(c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from approved schedule plan'));
+   if(goalId)statements.push(c.env.DB.prepare('INSERT OR IGNORE INTO goal_task_links(id,user_id,goal_id,task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,goalId,id));
+   let dependencyToLink:string|null=null;
    if(item.relatedTaskId){
-    const main=await c.env.DB.prepare('SELECT id FROM tasks WHERE id=? AND user_id=? AND status NOT IN (\'completed\',\'cancelled\')').bind(String(item.relatedTaskId),u.id).first();
-    if(main){await c.env.DB.prepare('INSERT OR IGNORE INTO task_dependencies(id,user_id,task_id,depends_on_task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,String(item.relatedTaskId),id).run();linked++;}
+    const relatedId=String(item.relatedTaskId);
+    const main=await c.env.DB.prepare("SELECT id FROM tasks WHERE id=? AND user_id=? AND status NOT IN ('completed','cancelled')").bind(relatedId,u.id).first();
+    if(main)dependencyToLink=relatedId;
    }
+   if(dependencyToLink)statements.push(c.env.DB.prepare('INSERT OR IGNORE INTO task_dependencies(id,user_id,task_id,depends_on_task_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,dependencyToLink,id));
+   await c.env.DB.batch(statements);created++;if(dependencyToLink)linked++;
   }catch(e:any){errors.push({id:itemId,title:String(item.title||'').slice(0,100),message:String(e?.message||'This item could not be applied.').slice(0,240)});}
  }
  return c.json({ok:errors.length===0,updated,created,linked,skipped,routinesCreated,errors,processed:items.length});
