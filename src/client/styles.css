@@ -810,3 +810,55 @@ body{background:var(--os-paper)}
  .workspace-subtabs{margin:0 -2px;padding-top:6px}
  .workspace-subtabs button{padding:9px 10px;font-size:10px}
 }
+
+
+/* Workspace overview, practical dashboard layout */
+.workspace-overview-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:2px 0 14px}
+.workspace-overview-heading h2{font:600 25px 'Playfair Display',serif;color:#354236;margin:5px 0}
+.workspace-overview-heading p{font-size:11px;margin:0}
+.workspace-action-grid{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,.88fr);gap:14px;margin-bottom:14px}
+.workspace-action-grid>.workspace-home-section,.workspace-overview-lower>.workspace-home-section{min-width:0}
+.workspace-attention-panel,.workspace-next-panel{padding:19px 20px}
+.workspace-alert-line{display:flex;align-items:center;gap:9px;margin:2px 0 9px;padding:8px 10px;border-radius:8px;background:#FAEEE8;color:#9B604B}
+.workspace-alert-line span{font-size:10px;font-weight:700}
+.workspace-alert-line small{font-size:9px;color:#956E5E}
+.workspace-task-entry{padding:4px 0 8px;border-bottom:1px solid #F0EEE8}
+.workspace-task-entry:last-of-type{border-bottom:0}
+.workspace-task-date{display:block;padding:0 0 3px 31px;color:#8A9186;font-size:9px}
+.workspace-task-date.overdue{color:#A65F4A}
+.workspace-upcoming-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid #F0EEE8}
+.workspace-upcoming-row:last-of-type{border-bottom:0}
+.workspace-upcoming-copy{display:grid;gap:4px;min-width:0;text-align:left;border:0;background:transparent;padding:0;color:#3E4A3D;cursor:pointer}
+.workspace-upcoming-copy strong{font-size:11px;overflow-wrap:anywhere}
+.workspace-upcoming-copy small{font-size:9px;color:#8B9286}
+.workspace-priority-tag{flex:none;padding:4px 7px;border-radius:20px;background:#F0EEE8;color:#777E71;font-size:8px;text-transform:capitalize}
+.workspace-priority-tag.high{background:#F5EBDD;color:#967343}
+.workspace-priority-tag.urgent{background:#F8E8E3;color:#A45D4A}
+.workspace-inline-add{display:flex;align-items:center;gap:6px;margin-top:12px;padding:8px 0;border:0;background:transparent;color:#5B7453;font-size:10px;font-weight:600;cursor:pointer}
+.workspace-overview-lower{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-bottom:20px}
+.workspace-project-entry{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #F0EEE8}
+.workspace-project-entry:last-child{border-bottom:0}
+.workspace-project-entry>div{display:grid;gap:4px;min-width:0}
+.workspace-project-entry strong{font-size:11px;color:#3D4A3D}
+.workspace-project-entry small{font-size:9px;color:#8C9388}
+.workspace-project-entry>span{flex:none;padding:5px 7px;border-radius:20px;background:#EEF1E9;color:#64765D;font-size:8px;text-transform:capitalize}
+.workspace-resource-row{display:flex;align-items:center;gap:10px;width:100%;padding:11px 0;border:0;border-bottom:1px solid #F0EEE8;background:transparent;text-align:left;color:#435044;cursor:pointer}
+.workspace-resource-row:last-child{border-bottom:0}
+.workspace-resource-row>span:nth-child(2){display:grid;gap:4px;flex:1;min-width:0}
+.workspace-resource-row strong{font-size:10px}
+.workspace-resource-row small{font-size:9px;color:#899084;line-height:1.4}
+.workspace-resource-row>svg{color:#8B9387;flex:none}
+.workspace-resource-icon{width:32px;height:32px;display:grid;place-items:center;flex:none;border-radius:10px}
+.workspace-resource-icon.tone-lavender{background:#EEE8F2;color:#806A91}
+.workspace-resource-icon.tone-blue{background:#E6ECF3;color:#5E7895}
+.workspace-resource-icon.tone-sand{background:#F4EBD7;color:#927344}
+.workspace-resource-icon.tone-green{background:#E4EBDD;color:#58714F}
+@media(max-width:850px){.workspace-action-grid{grid-template-columns:1fr}.workspace-overview-lower{grid-template-columns:1fr}}
+@media(max-width:650px){
+ .workspace-overview-heading{align-items:flex-start;flex-direction:column}
+ .workspace-overview-heading h2{font-size:23px}
+ .workspace-attention-panel,.workspace-next-panel{padding:16px 14px}
+ .workspace-overview-lower{gap:10px}
+ .workspace-project-entry{align-items:flex-start}
+ .workspace-project-entry>span{white-space:nowrap}
+}
