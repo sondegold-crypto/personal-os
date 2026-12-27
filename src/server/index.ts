@@ -48,7 +48,7 @@ function parseAIJson(value:any):any {
 }
 
 
-function lagosDate(offsetDays = 0): string {
+function isValidDateOnly(value:any): boolean { if(typeof value!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;const date=new Date(value+'T00:00:00Z');return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value; }\n\nfunction lagosDate(offsetDays = 0): string {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
   const value = (key: string) => Number(parts.find(part => part.type === key)?.value || 0);
   return new Date(Date.UTC(value('year'), value('month') - 1, value('day') + offsetDays)).toISOString().slice(0, 10);
@@ -257,7 +257,7 @@ app.delete('/api/jotter/notes/:id',async(c)=>{
 
 // Projects
 app.get('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');const q=wid?'SELECT * FROM projects WHERE user_id=? AND workspace_id=? ORDER BY created_at DESC':'SELECT * FROM projects WHERE user_id=? ORDER BY created_at DESC';const {results}=await (wid?c.env.DB.prepare(q).bind(u.id,wid):c.env.DB.prepare(q).bind(u.id)).all();return c.json({projects:results});});
-app.post('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const title=String(b.title||'').trim();if(!title)return c.json({error:'Project title is required.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status,start_date,target_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,b.description||null,b.status||'active',b.startDate||null,b.targetDate||null).run();return c.json({project:{id,title,workspace_id:b.workspaceId||null,status:b.status||'active'}},201);});
+app.post('/api/projects',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>(),title=String(b.title||'').trim(),status=['active','on_hold','completed','cancelled'].includes(b.status)?b.status:'active',startDate=b.startDate||null,targetDate=b.targetDate||null;if(!title||title.length>240)return c.json({error:'Enter a project title under 240 characters.'},400);if(startDate&&!isValidDateOnly(startDate)||targetDate&&!isValidDateOnly(targetDate))return c.json({error:'Enter valid project dates.'},400);if(startDate&&targetDate&&startDate>targetDate)return c.json({error:'The target date cannot be before the start date.'},400);if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid workspace.'},400);const id=crypto.randomUUID();await c.env.DB.prepare('INSERT INTO projects(id,user_id,workspace_id,title,description,status,start_date,target_date) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,String(b.description||'').slice(0,5000)||null,status,startDate,targetDate).run();return c.json({project:{id,title,workspace_id:b.workspaceId||null,status}},201);});
 
 app.get('/api/projects/:id',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const id=c.req.param('id');
@@ -271,22 +271,30 @@ app.get('/api/projects/:id',async(c)=>{
 });
 app.patch('/api/projects/:id',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const id=c.req.param('id'),old=await c.env.DB.prepare('SELECT * FROM projects WHERE id=? AND user_id=?').bind(id,u.id).first<any>();if(!old)return c.json({error:'Project not found.'},404);
- const b=await c.req.json<any>(),map:any={title:'title',description:'description',status:'status',startDate:'start_date',targetDate:'target_date'};
- const sets:string[]=[],vals:any[]=[];for(const [key,col] of Object.entries(map)){if(b[key]!==undefined){sets.push(col+'=?');vals.push(b[key]||null);}}
+ const b=await c.req.json<any>(),nextTitle=b.title===undefined?old.title:String(b.title||'').trim(),nextStatus=b.status===undefined?old.status:b.status,nextStart=b.startDate===undefined?old.start_date:(b.startDate||null),nextTarget=b.targetDate===undefined?old.target_date:(b.targetDate||null);
+ if(!nextTitle||String(nextTitle).length>240)return c.json({error:'Enter a project title under 240 characters.'},400);
+ if(b.status!==undefined&&!['active','on_hold','completed','cancelled'].includes(nextStatus))return c.json({error:'Choose a valid project status.'},400);
+ if(nextStart&&!isValidDateOnly(nextStart)||nextTarget&&!isValidDateOnly(nextTarget))return c.json({error:'Enter valid project dates.'},400);
+ if(nextStart&&nextTarget&&nextStart>nextTarget)return c.json({error:'The target date cannot be before the start date.'},400);
+ const map:any={title:'title',description:'description',status:'status',startDate:'start_date',targetDate:'target_date'};
+ const sets:string[]=[],vals:any[]=[];for(const [key,col] of Object.entries(map)){if(b[key]!==undefined){sets.push(col+'=?');vals.push(key==='description'?String(b[key]||'').slice(0,5000):(key==='title'?nextTitle:(key==='status'?nextStatus:(key==='startDate'?nextStart:(key==='targetDate'?nextTarget:b[key])))));}}
  if(!sets.length)return c.json({error:'No project changes supplied.'},400);sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,u.id);
  await c.env.DB.prepare('UPDATE projects SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();return c.json({ok:true});
 });
 app.delete('/api/projects/:id',async(c)=>{const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureGoalTaskLinksSchema(c.env.DB);const id=c.req.param('id'),project=await c.env.DB.prepare('SELECT id FROM projects WHERE id=? AND user_id=?').bind(id,u.id).first();if(!project)return c.json({error:'Project not found.'},404);await c.env.DB.prepare('UPDATE tasks SET project_id=NULL WHERE project_id=? AND user_id=?').bind(id,u.id).run();await c.env.DB.prepare('DELETE FROM goal_project_links WHERE project_id=? AND user_id=?').bind(id,u.id).run();await c.env.DB.prepare('DELETE FROM projects WHERE id=? AND user_id=?').bind(id,u.id).run();return c.json({ok:true});});
 app.post('/api/projects/:id/milestones',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const pid=c.req.param('id'),p=await c.env.DB.prepare('SELECT id FROM projects WHERE id=? AND user_id=?').bind(pid,u.id).first();if(!p)return c.json({error:'Project not found.'},404);
- const b=await c.req.json<any>(),title=String(b.title||'').trim();if(!title)return c.json({error:'Milestone title is required.'},400);const id=crypto.randomUUID();
- await c.env.DB.prepare('INSERT INTO project_milestones(id,user_id,project_id,title,description,due_date,status,sort_order) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,pid,title,b.description||null,b.dueDate||null,b.status||'not_started',Number(b.sortOrder)||0).run();return c.json({milestone:{id,title,due_date:b.dueDate||null,status:b.status||'not_started'}},201);
+ const b=await c.req.json<any>(),title=String(b.title||'').trim(),status=['not_started','in_progress','completed','blocked'].includes(b.status)?b.status:'not_started',dueDate=b.dueDate||null;if(!title||title.length>240)return c.json({error:'Enter a milestone title under 240 characters.'},400);if(dueDate&&!isValidDateOnly(dueDate))return c.json({error:'Enter a valid milestone due date.'},400);const id=crypto.randomUUID();
+ await c.env.DB.prepare('INSERT INTO project_milestones(id,user_id,project_id,title,description,due_date,status,sort_order) VALUES(?,?,?,?,?,?,?,?)').bind(id,u.id,pid,title,String(b.description||'').slice(0,3000)||null,dueDate,status,Number.isFinite(Number(b.sortOrder))?Math.max(0,Math.floor(Number(b.sortOrder))):0).run();return c.json({milestone:{id,title,due_date:dueDate,status}},201);
 });
 app.patch('/api/projects/:id/milestones/:milestoneId',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>(),id=c.req.param('milestoneId'),pid=c.req.param('id');
  const m=await c.env.DB.prepare('SELECT * FROM project_milestones WHERE id=? AND project_id=? AND user_id=?').bind(id,pid,u.id).first<any>();if(!m)return c.json({error:'Milestone not found.'},404);
  const map:any={title:'title',description:'description',dueDate:'due_date',status:'status'},sets:string[]=[],vals:any[]=[];
- for(const [key,col] of Object.entries(map)){if(b[key]!==undefined){sets.push(col+'=?');vals.push(b[key]||null);}}
+ if(b.title!==undefined&&(!String(b.title||'').trim()||String(b.title).trim().length>240))return c.json({error:'Enter a milestone title under 240 characters.'},400);
+ if(b.status!==undefined&&!['not_started','in_progress','completed','blocked'].includes(b.status))return c.json({error:'Choose a valid milestone status.'},400);
+ if(b.dueDate!==undefined&&b.dueDate&&!isValidDateOnly(b.dueDate))return c.json({error:'Enter a valid milestone due date.'},400);
+ for(const [key,col] of Object.entries(map)){if(b[key]!==undefined){sets.push(col+'=?');vals.push(key==='title'?String(b[key]).trim():(key==='description'?String(b[key]||'').slice(0,3000):(key==='dueDate'?(b[key]||null):b[key])));}}
  if(!sets.length)return c.json({error:'No milestone changes supplied.'},400);
  if(b.status==='completed')sets.push('completed_at=CURRENT_TIMESTAMP');else if(b.status)sets.push('completed_at=NULL');
  sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(id,pid,u.id);await c.env.DB.prepare('UPDATE project_milestones SET '+sets.join(',')+' WHERE id=? AND project_id=? AND user_id=?').bind(...vals).run();return c.json({ok:true});
