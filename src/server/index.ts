@@ -894,6 +894,19 @@ app.post('/api/planning/implement',async(c)=>{
   return toMinutes(end)>toMinutes(start);
  };
  const today=lagosDate(),weekEnd=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+6)).toISOString().slice(0,10);
+ const clockMinutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3,5));
+ const clockText=(v:number)=>String(Math.floor(v/60)).padStart(2,'0')+':'+String(v%60).padStart(2,'0');
+ const assertSlotFree=async(date:string,start:string,end:string,excludeTaskId:string|null=null)=>{
+  if(!start||!end)return;
+  const from=clockMinutes(start),to=clockMinutes(end);
+  if(to<=from)throw new Error('Scheduled blocks must finish later on the same day.');
+  const [tasks,routines]=await Promise.all([
+   c.env.DB.prepare("SELECT id,title,start_time,end_time FROM tasks t WHERE user_id=? AND planned_date=? AND status NOT IN ('completed','cancelled') AND start_time IS NOT NULL AND end_time IS NOT NULL AND (? IS NULL OR id<>?) AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=t.user_id AND ap.activity_type='task' AND ap.activity_id=t.id AND ap.resumed_at IS NULL AND ap.pause_until>=?)").bind(u.id,date,excludeTaskId,excludeTaskId,today).all(),
+   c.env.DB.prepare("SELECT r.* FROM routines r WHERE user_id=? AND active=1 AND scheduled_time IS NOT NULL AND duration_minutes IS NOT NULL AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=r.user_id AND ap.activity_type='routine' AND ap.activity_id=r.id AND ap.resumed_at IS NULL AND ap.pause_until>=?)").bind(u.id,today).all()
+  ]);
+  for(const task of (tasks.results||[]) as any[]){const a=clockMinutes(task.start_time),z=clockMinutes(task.end_time);if(from<z&&a<to)throw new Error('This time overlaps the existing task "'+String(task.title||'').slice(0,80)+'" on '+date+'.');}
+  for(const routine of (routines.results||[]) as any[]){if(!routineOccursForPush(routine,date))continue;const a=clockMinutes(routine.scheduled_time),z=a+Number(routine.duration_minutes||0);if(z>a&&from<z&&a<to)throw new Error('This time overlaps the routine "'+String(routine.title||'').slice(0,80)+'" on '+date+'.');}
+ };
  for(let index=0;index<items.length;index++){
   const item=items[index],itemId=String(item.id||index);
   try{
@@ -916,6 +929,7 @@ app.post('/api/planning/implement',async(c)=>{
     if(frequency==='monthly'&&item.monthlyRule&&!/^(date|first:[0-6]|second:[0-6]|third:[0-6]|fourth:[0-6]|last:[0-6])$/.test(String(item.monthlyRule)))throw new Error('The monthly recurrence rule is invalid.');
     const dup=await c.env.DB.prepare('SELECT id FROM routines WHERE user_id=? AND lower(title)=lower(?) AND active=1 LIMIT 1').bind(u.id,title).first();if(dup){skipped++;continue;}
     const weekdays=frequency==='monthly'?JSON.stringify({monthlyRule:item.monthlyRule||'date'}):JSON.stringify(frequency==='weekly'?days:[]);
+    if(item.scheduledTime&&duration){const proposedRoutine={title,description:String(item.description||''),frequency,weekdays,start_date:today,interval_value:1};for(let offset=0;offset<7;offset++){const date=new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7))-1,Number(today.slice(8,10))+offset)).toISOString().slice(0,10);if(routineOccursForPush(proposedRoutine,date)){const end=clockMinutes(item.scheduledTime)+duration;if(end>1440)throw new Error('Routine time and duration cannot extend past midnight.');await assertSlotFree(date,item.scheduledTime,clockText(end));}}}
     const routineId=crypto.randomUUID();
     const statements=[c.env.DB.prepare('INSERT INTO routines(id,user_id,workspace_id,title,description,frequency,interval_value,weekdays,start_date,scheduled_time,duration_minutes,reminder_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(routineId,u.id,workspaceId,title,String(item.description||item.reason||'Created from weekly plan').slice(0,3000),frequency,1,weekdays,today,item.scheduledTime||null,duration,10)];
     if(goalId)statements.push(c.env.DB.prepare('INSERT OR IGNORE INTO goal_routine_links(id,user_id,goal_id,routine_id) VALUES(?,?,?,?)').bind(crypto.randomUUID(),u.id,goalId,routineId));
@@ -933,6 +947,7 @@ app.post('/api/planning/implement',async(c)=>{
     const nextStart=item.startTime!==undefined?(item.startTime||null):old.start_time||null;
     const nextEnd=item.endTime!==undefined?(item.endTime||null):old.end_time||null;
     if(!validTimeRange(nextStart,nextEnd))throw new Error('End time must be later than start time, and both times must be provided together.');
+    await assertSlotFree(date,nextStart,nextEnd,old.id);
     const statements=[];
     if(old.planned_date!==date)statements.push(c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'rescheduled',old.planned_date||'',date,String(item.reason||'Approved schedule plan').slice(0,500)));
     const sets=['planned_date=?','updated_at=CURRENT_TIMESTAMP'],vals:any[]=[date];
@@ -944,6 +959,7 @@ app.post('/api/planning/implement',async(c)=>{
    }
    if(title.length<3)throw new Error('Task titles must contain at least three characters.');
    const dup=await c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=? AND lower(title)=lower(?) AND planned_date=? LIMIT 1').bind(u.id,title,date).first();if(dup){skipped++;continue;}
+   await assertSlotFree(date,item.startTime||null,item.endTime||null);
    const id=crypto.randomUUID(),statements=[];
    statements.push(c.env.DB.prepare('INSERT INTO tasks(id,user_id,workspace_id,title,details,status,priority,planned_date,start_time,end_time,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,workspaceId,title,String(item.reason||'Preparation task suggested by schedule planner').slice(0,3000),'not_started',priorities.includes(item.priority)?item.priority:'medium',date,item.startTime||null,item.endTime||null,duration));
    statements.push(c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,new_value,reason) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,id,'created',title,'Created from approved schedule plan'));
