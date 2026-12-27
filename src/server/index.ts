@@ -854,7 +854,7 @@ app.post('/api/daylogs',async(c)=>{
  const b=await c.req.json<any>(),entry=String(b.body||'').trim();
  if(!entry)return c.json({error:'Write or dictate what happened today.'},400);
  const [taskRows,routineRows,workspaceRows,contextRows,completionRows,routineHistoryRows]=await Promise.all([
-  c.env.DB.prepare("SELECT t.id,t.title,t.details,t.status,t.planned_date,t.hard_deadline,t.workspace_id FROM tasks t WHERE t.user_id=? AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=t.user_id AND ap.activity_type='task' AND ap.activity_id=t.id AND ap.resumed_at IS NULL AND ap.pause_until>=?) ORDER BY CASE WHEN t.status IN ('completed','cancelled') THEN 1 ELSE 0 END,t.planned_date LIMIT 160").bind(u.id,lagosDate()).all(),
+  c.env.DB.prepare("SELECT t.id,t.title,t.details,t.status,t.planned_date,t.hard_deadline,t.workspace_id,t.recurrence_frequency FROM tasks t WHERE t.user_id=? AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=t.user_id AND ap.activity_type='task' AND ap.activity_id=t.id AND ap.resumed_at IS NULL AND ap.pause_until>=?) ORDER BY CASE WHEN t.status IN ('completed','cancelled') THEN 1 ELSE 0 END,t.planned_date LIMIT 160").bind(u.id,lagosDate()).all(),
   c.env.DB.prepare("SELECT r.id,r.title,r.description,r.frequency,r.weekdays,r.scheduled_time,r.duration_minutes,r.workspace_id FROM routines r WHERE r.user_id=? AND r.active=1 AND NOT EXISTS(SELECT 1 FROM activity_pauses ap WHERE ap.user_id=r.user_id AND ap.activity_type='routine' AND ap.activity_id=r.id AND ap.resumed_at IS NULL AND ap.pause_until>=?) LIMIT 40").bind(u.id,lagosDate()).all(),
   c.env.DB.prepare("SELECT id,name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
   c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? ORDER BY updated_at DESC LIMIT 30").bind(u.id).all(),
@@ -896,6 +896,21 @@ app.post('/api/daylogs',async(c)=>{
     return true;
    });
     if(suggestions.length){analysisMode='ai';analysisSummary=String(parsed.summary||'Your log has been compared with existing tasks and routines.');}
+
+   const autoCompleted:string[]=[];
+   for(const item of suggestions){
+    if(item.action!=='update_task'||item.status!=='completed'||item.confidence!=='high'||!item.matchedTaskId)continue;
+    const task=(taskRows.results||[]).find((x:any)=>x.id===item.matchedTaskId);if(!task||task.status==='completed'||task.recurrence_frequency)continue;
+    const evidence=String(item.sourceEvidence||'').trim(),isQuoted=!!evidence&&entry.toLowerCase().includes(evidence.toLowerCase());
+    const positive=/\b(finished|completed|done|submitted|sent|read|studied|attended|delivered|paid|called|uploaded|prepared|created|fixed|reviewed|practised|practiced|solved|answered|wrote|posted|published|made|built|checked|revised|visited|emailed)\b/i.test(evidence);
+    const negative=/\b(did not|didn't|have not|haven't|not yet|unable to|could not|couldn't|almost|partly|halfway|will|going to|plan to|want to|need to|should|maybe|might)\b/i.test(evidence);
+    if(!isQuoted||!positive||negative)continue;
+    await c.env.DB.prepare("UPDATE tasks SET status='completed',completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND status NOT IN ('completed','cancelled')").bind(task.id,u.id).run();
+    await c.env.DB.prepare("INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),u.id,task.id,'status_changed',String(task.status||'not_started'),'completed','Explicit completion reported in DayLog').run();
+    item.approved=true;item.applied=true;item.autoApplied=true;autoCompleted.push(String(task.title||item.title));
+   }
+   if(autoCompleted.length)analysisSummary+=' '+autoCompleted.length+' clearly completed task'+(autoCompleted.length===1?' was':'s were')+' marked complete automatically.';
+
   }catch{suggestions=[];}
  }
  if(!suggestions.length){
@@ -903,7 +918,7 @@ app.post('/api/daylogs',async(c)=>{
  }
  const id=crypto.randomUUID();
  await c.env.DB.prepare('INSERT INTO daylogs(id,user_id,body,suggestions_json) VALUES(?,?,?,?)').bind(id,u.id,entry,JSON.stringify(suggestions)).run();
- return c.json({id,suggestions,analysisMode,analysisSummary,message:'Review each proposed change. Nothing is applied until you implement it.'},201);
+ return c.json({id,suggestions,analysisMode,analysisSummary,autoCompleted,message:autoCompleted.length?'Clear, high-confidence task completions were recorded. Review any remaining suggestions before applying them.':'Review each proposed change. Nothing else is applied until you implement it.'},201);
 });
 app.post('/api/daylogs/:id/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
