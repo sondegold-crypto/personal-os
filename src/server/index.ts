@@ -411,6 +411,7 @@ async function ensureJotterSchema(db:any){
 }
 
 async function ensureThoughtLibrarySchema(db:any){
+ await ensureJotterSchema(db);
  await db.prepare("CREATE TABLE IF NOT EXISTS thoughts (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,source_note_id TEXT REFERENCES jotter_notes(id) ON DELETE SET NULL,title TEXT NOT NULL,original_text TEXT NOT NULL,summary TEXT NOT NULL DEFAULT '',entry_type TEXT NOT NULL DEFAULT 'idea',stage TEXT NOT NULL DEFAULT 'exploring',tags TEXT NOT NULL DEFAULT '[]',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,archived_at TEXT)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS thoughts_user_updated_idx ON thoughts(user_id,updated_at DESC)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS thoughts_workspace_stage_idx ON thoughts(user_id,workspace_id,stage,updated_at DESC)").run();
