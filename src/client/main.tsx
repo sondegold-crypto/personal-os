@@ -88,8 +88,8 @@ function App(){
  const touchStartX=useRef<number|null>(null);
 
  useEffect(()=>{authClient.getSession().then(({data})=>{setUser(data?.user?{id:data.user.id,name:data.user.name,email:data.user.email}:null);setAuthLoading(false)}).catch(()=>setAuthLoading(false));},[]);
- useEffect(()=>{if(user){refresh();loadContext();}},[user]);
- useEffect(()=>{if(user&&page==='Workspace'&&workspaceId)loadContext(workspaceId);},[user,page,workspaceId,workspaceTab]);
+ useEffect(()=>{if(user){void refresh();void loadContext().catch((e:any)=>setNotice(e.message||'Could not load saved context.'));}},[user]);
+ useEffect(()=>{if(user&&page==='Workspace'&&workspaceId)void loadContext(workspaceId).catch((e:any)=>setNotice(e.message||'Could not load workspace context.'));},[user,page,workspaceId,workspaceTab]);
  async function showAppNotification(title:string,options:NotificationOptions={}){
   if(!('Notification' in window)||Notification.permission!=='granted')return;
   if('serviceWorker' in navigator){
