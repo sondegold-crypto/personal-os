@@ -9,7 +9,7 @@ type D1Statement = {
   run(): Promise<D1Result>;
   first<T = Record<string, unknown>>(): Promise<T | null>;
 };
-type D1Binding = { prepare(query: string): D1Statement };
+type D1Binding = { prepare(query: string): D1Statement; batch(statements: D1Statement[]): Promise<unknown[]> };
 type AssetBinding = { fetch(request: Request): Promise<Response> };
 type AIBinding = { run(model: string, input: Record<string, unknown>): Promise<any> };
 type Env = { DB: D1Binding; BETTER_AUTH_SECRET: string; ASSETS: AssetBinding; AI?: AIBinding };
@@ -377,14 +377,17 @@ app.delete('/api/year-planner/goals/:goalId/routines/:routineId',async(c)=>{cons
 app.post('/api/year-planner/goals/:id/progress',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const id=c.req.param('id'),b=await c.req.json<any>(),value=Number(b.currentValue);
- if(!Number.isFinite(value)||value<0)return c.json({error:'Enter a valid progress value.'},400);
- const goal=await c.env.DB.prepare('SELECT id,target_value FROM goals WHERE id=? AND user_id=?').bind(id,u.id).first<any>();
+ if(!Number.isFinite(value)||value<0||value>1000000000)return c.json({error:'Enter a valid progress value between 0 and 1,000,000,000.'},400);
+ const goal=await c.env.DB.prepare('SELECT id,target_value,status FROM goals WHERE id=? AND user_id=?').bind(id,u.id).first<any>();
  if(!goal)return c.json({error:'Goal not found.'},404);
  await ensureYearPlannerSchema(c.env.DB);
- const logId=crypto.randomUUID();
- await c.env.DB.prepare('UPDATE goals SET current_value=?,status=CASE WHEN target_value IS NOT NULL AND target_value>0 AND ?>=target_value THEN \'completed\' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(value,value,id,u.id).run();
- await c.env.DB.prepare('INSERT INTO goal_progress_logs(id,user_id,goal_id,current_value,note) VALUES(?,?,?,?,?)').bind(logId,u.id,id,value,String(b.note||'').slice(0,2000)).run();
- return c.json({ok:true,logId,currentValue:value});
+ const logId=crypto.randomUUID(),note=String(b.note||'').slice(0,2000);
+ const nextStatus=goal.target_value!==null&&Number(goal.target_value)>0&&value>=Number(goal.target_value)?'completed':(goal.status==='completed'?'active':goal.status);
+ await c.env.DB.batch([
+  c.env.DB.prepare('UPDATE goals SET current_value=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(value,nextStatus,id,u.id),
+  c.env.DB.prepare('INSERT INTO goal_progress_logs(id,user_id,goal_id,current_value,note) VALUES(?,?,?,?,?)').bind(logId,u.id,id,value,note)
+ ]);
+ return c.json({ok:true,logId,currentValue:value,status:nextStatus});
 });
 app.post('/api/year-planner',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
@@ -398,22 +401,27 @@ app.post('/api/year-planner/goals',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  await ensureYearPlannerSchema(c.env.DB);
  const b=await c.req.json<any>(),title=String(b.title||'').trim(),year=Number(b.year),quarter=['Q1','Q2','Q3','Q4'].includes(b.quarter)?b.quarter:null;
+ const targetValue=b.targetValue===''||b.targetValue==null?null:Number(b.targetValue),currentValue=b.currentValue===''||b.currentValue==null?0:Number(b.currentValue);
  if(!title||title.length>240)return c.json({error:'Add a clear goal title.'},400);
  if(!Number.isInteger(year)||year<2000||year>2100)return c.json({error:'Choose a valid year.'},400);
+ if(targetValue!==null&&(!Number.isFinite(targetValue)||targetValue<0||targetValue>1000000000))return c.json({error:'Enter a valid target value.'},400);
+ if(!Number.isFinite(currentValue)||currentValue<0||currentValue>1000000000)return c.json({error:'Enter a valid current progress value.'},400);
  if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid life area.'},400);
  const id=crypto.randomUUID();
- await c.env.DB.prepare('INSERT INTO goals(id,user_id,workspace_id,title,description,status,target_date,target_value,current_value,unit,plan_year,plan_quarter,life_area,success_measure,review_cadence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,String(b.description||''), 'active',b.targetDate||null,b.targetValue===''||b.targetValue==null?null:Number(b.targetValue),b.currentValue===''||b.currentValue==null?0:Number(b.currentValue),String(b.unit||''),year,quarter,String(b.lifeArea||''),String(b.successMeasure||''),['daily','weekly','monthly','quarterly'].includes(b.reviewCadence)?b.reviewCadence:'weekly').run();
+ await c.env.DB.prepare('INSERT INTO goals(id,user_id,workspace_id,title,description,status,target_date,target_value,current_value,unit,plan_year,plan_quarter,life_area,success_measure,review_cadence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,u.id,b.workspaceId||null,title,String(b.description||''), 'active',b.targetDate||null,targetValue,currentValue,String(b.unit||''),year,quarter,String(b.lifeArea||''),String(b.successMeasure||''),['daily','weekly','monthly','quarterly'].includes(b.reviewCadence)?b.reviewCadence:'weekly').run();
  return c.json({ok:true,id},201);
 });
 app.patch('/api/year-planner/goals/:id',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const id=c.req.param('id'),b=await c.req.json<any>(),title=String(b.title||'').trim(),year=Number(b.year),quarter=['Q1','Q2','Q3','Q4'].includes(b.quarter)?b.quarter:null;
+ const targetValue=b.targetValue===''||b.targetValue==null?null:Number(b.targetValue);
  if(!title||title.length>240)return c.json({error:'Add a clear goal title.'},400);
  if(!Number.isInteger(year)||year<2000||year>2100)return c.json({error:'Choose a valid year.'},400);
+ if(targetValue!==null&&(!Number.isFinite(targetValue)||targetValue<0||targetValue>1000000000))return c.json({error:'Enter a valid target value.'},400);
  if(b.workspaceId&&!await ownsWorkspace(c,u.id,b.workspaceId))return c.json({error:'Invalid life area.'},400);
  const goal=await c.env.DB.prepare('SELECT id FROM goals WHERE id=? AND user_id=?').bind(id,u.id).first();
  if(!goal)return c.json({error:'Goal not found.'},404);
- await c.env.DB.prepare('UPDATE goals SET workspace_id=?,title=?,description=?,target_date=?,target_value=?,unit=?,plan_year=?,plan_quarter=?,life_area=?,success_measure=?,review_cadence=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(b.workspaceId||null,title,String(b.description||''),b.targetDate||null,b.targetValue===''||b.targetValue==null?null:Number(b.targetValue),String(b.unit||''),year,quarter,String(b.lifeArea||'Personal'),String(b.successMeasure||''),['daily','weekly','monthly','quarterly'].includes(b.reviewCadence)?b.reviewCadence:'weekly',id,u.id).run();
+ await c.env.DB.prepare('UPDATE goals SET workspace_id=?,title=?,description=?,target_date=?,target_value=?,unit=?,plan_year=?,plan_quarter=?,life_area=?,success_measure=?,review_cadence=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?').bind(b.workspaceId||null,title,String(b.description||''),b.targetDate||null,targetValue,String(b.unit||''),year,quarter,String(b.lifeArea||'Personal'),String(b.successMeasure||''),['daily','weekly','monthly','quarterly'].includes(b.reviewCadence)?b.reviewCadence:'weekly',id,u.id).run();
  return c.json({ok:true});
 });
 app.delete('/api/year-planner/goals/:id',async(c)=>{
