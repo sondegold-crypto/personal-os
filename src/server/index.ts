@@ -1183,11 +1183,13 @@ app.post('/api/planning/implement',async(c)=>{
 });
 
 app.get('/api/activity',async(c)=>{
- const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const wid=c.req.query('workspaceId');if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.query('workspaceId');if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
+ await ensureWorkspaceRecordMetadataSchema(c.env.DB);await ensureThoughtLibrarySchema(c.env.DB);
  const [history,routineLogs,records,projects,thoughts,thoughtUpdates]=await Promise.all([
   c.env.DB.prepare("SELECT h.id,h.action,h.old_value,h.new_value,h.reason,h.created_at,t.title FROM task_history h JOIN tasks t ON t.id=h.task_id WHERE h.user_id=?"+(wid?" AND t.workspace_id=?":"")+" ORDER BY h.created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT l.id,l.status,l.log_date,l.note,l.completed_at,r.title FROM routine_logs l JOIN routines r ON r.id=l.routine_id WHERE l.user_id=?"+(wid?" AND r.workspace_id=?":"")+" ORDER BY l.log_date DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),
-  c.env.DB.prepare("SELECT id,title,record_type,event_date,start_time,location,created_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY COALESCE(event_date,created_at) DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),
+  c.env.DB.prepare("SELECT id,title,record_type,event_date,start_time,location,status,created_at FROM workspace_records WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,status,target_date,created_at FROM projects WHERE user_id=?"+(wid?" AND workspace_id=?":"")+" ORDER BY created_at DESC LIMIT 50").bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,entry_type,stage,created_at,updated_at FROM thoughts WHERE user_id=? AND archived_at IS NULL"+(wid?" AND workspace_id=?":"")+" ORDER BY updated_at DESC LIMIT 75").bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT u.id,u.update_type,u.body,u.created_at,t.title,t.workspace_id FROM thought_updates u JOIN thoughts t ON t.id=u.thought_id WHERE u.user_id=?"+(wid?" AND t.workspace_id=?":"")+" ORDER BY u.created_at DESC LIMIT 100").bind(...(wid?[u.id,wid]:[u.id])).all()
@@ -1195,8 +1197,8 @@ app.get('/api/activity',async(c)=>{
  const activities:any[]=[
   ...history.results.map((x:any)=>({id:x.id,kind:'task',title:x.title,description:x.action==='rescheduled'?'Task moved from '+(x.old_value||'unscheduled')+' to '+(x.new_value||'unscheduled')+(x.reason?' · '+x.reason:''):x.action==='status_changed'?'Status changed from '+(x.old_value||'unknown')+' to '+(x.new_value||'unknown'):'Task created',created_at:x.created_at})),
   ...routineLogs.results.map((x:any)=>({id:x.id,kind:'routine',title:x.title,description:'Routine marked '+x.status+(x.note?' · '+x.note:''),created_at:x.completed_at||x.log_date+'T12:00:00'})),
-  ...records.results.map((x:any)=>({id:x.id,kind:'record',title:x.title,description:(x.record_type||'record')+(x.event_date?' · Scheduled for '+x.event_date:'')+(x.start_time?' · '+x.start_time:'')+(x.location?' · '+x.location:''),created_at:x.event_date?x.event_date+'T12:00:00':x.created_at,event_date:x.event_date||null})),
-  ...projects.results.map((x:any)=>({id:x.id,kind:'project',title:x.title,description:'Project '+x.status+(x.target_date?' · Target '+x.target_date:''),created_at:x.created_at})),
+  ...records.results.map((x:any)=>({id:x.id,kind:'record',title:x.title,description:(x.record_type||'record')+(x.event_date?' · Scheduled for '+x.event_date:'')+(x.start_time?' · '+x.start_time:'')+(x.location?' · '+x.location:'')+(x.status?' · '+x.status:''),created_at:x.created_at,event_date:x.event_date||null})),
+  ...projects.results.map((x:any)=>({id:x.id,kind:'project',title:x.title,description:'Project '+x.status+(x.target_date?' · Target '+x.target_date:''),created_at:x.created_at,event_date:x.target_date||null})),
   ...thoughts.results.map((x:any)=>({id:x.id,kind:'thought',title:x.title,description:'Thought saved · '+x.entry_type+' · '+x.stage,created_at:x.created_at})),
   ...thoughtUpdates.results.map((x:any)=>({id:x.id,kind:'thought_update',title:x.title,description:(x.update_type==='update'?'Development update':x.update_type)+' · '+String(x.body||'').slice(0,180),created_at:x.created_at}))
  ].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))).slice(0,200);
