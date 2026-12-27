@@ -167,7 +167,7 @@ function App(){
  {mobileMenu&&<button type="button" className="sidebar-backdrop" aria-label="Close navigation" onClick={()=>setMobileMenu(false)}/>}
  <main className="main-area"><header className="topbar"><button className="icon-button mobile-menu-button" aria-label="Toggle navigation" onClick={()=>{if(window.innerWidth>900)setDesktopSidebarOpen(value=>!value);else setMobileMenu(true);}}><Menu size={20}/></button><div className="breadcrumbs">Personal <span>/</span> <strong>{page==='Workspace'?activeWorkspace?.name:page}</strong></div><div className="top-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search tasks"/><kbd>⌘ K</kbd></div><button className="icon-button" onClick={()=>setPage('Notifications')}><Bell size={17}/></button><button className="avatar small-avatar">{user.name.slice(0,1).toUpperCase()}</button></div></header>
  <div className="page-content">{notice&&<div className="notice">{notice}<button onClick={()=>setNotice('')}><X size={14}/></button></div>}{activeLifePhases.length>0&&<section className="active-phase-banner"><div className="active-phase-banner-icon"><PauseCircle size={18}/></div><div className="active-phase-banner-copy"><span className="eyebrow">CURRENT LIFE PHASE</span><strong>{activeLifePhases.map(p=>p.label).join(' · ')}</strong><p>{activeLifePhases.map(p=>p.focus_area?'Main priority: '+p.focus_area:'Temporary priorities active').join(' · ')}</p><small>{pausedTaskCount+pausedRoutineCount} activities paused, {pausedTaskCount} tasks and {pausedRoutineCount} routines. {activeLifePhases.map(p=>'Until '+dateLabel(p.pause_until,{month:'short',day:'numeric',year:'numeric'})).join(' · ')}</small></div><button className="text-button" onClick={()=>setPage('Life Phases')}>View phase <ArrowRight size={14}/></button></section>}
- {page==='Capture'&&<UniversalCapturePage workspaces={workspaces}/>}
+ {page==='Capture'&&<UniversalCapturePage workspaces={workspaces} setPage={setPage}/>}
  {page==='Jotter'&&<JotterPage workspaces={workspaces}/>}
  {page==='Thought Library'&&<ThoughtLibraryPage workspaces={workspaces}/>}
  {page==='Overview'&&<><div className="page-heading"><div><div className="eyebrow">{new Date().toLocaleDateString('en',{weekday:'long',timeZone:'Africa/Lagos'}).toUpperCase()}, {dateLabel(todayLocal(),{month:'long',day:'numeric'}).toUpperCase()}</div><h1>Good {new Date().toLocaleString('en',{hour:'numeric',hour12:true,timeZone:'Africa/Lagos'}).includes('AM')?'morning':new Date().getHours()<17?'afternoon':'evening'}, {user.name.split(' ')[0]}.</h1><p className="muted">Your work, responsibilities and routines in one place.</p></div><button className="primary-button" onClick={()=>openNewTask('')}><Plus size={17}/> Add a task</button></div><div className="overview-grid"><section className="panel"><div className="panel-heading"><div><span className="eyebrow">TODAY</span><h2>Your day at a glance</h2></div><button className="text-button" onClick={()=>setPage('My Day')}>Open My Day <ArrowRight size={14}/></button></div><div className="today-summary"><div className="summary-number">{todays.length.toString().padStart(2,'0')}</div><div><strong>tasks planned for today</strong><p className="muted">{routines.filter(r=>r.active&&!r.paused_until).length} active routines across your workspaces.</p></div></div>{todays.slice(0,5).map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>openEditTask(t)} onDelete={()=>removeTask(t)}/>)}{!todays.length&&<Empty icon={CalendarDays} title="Your day is clear" desc="Add tasks with a planned date to see them here."/>}</section><section className="panel progress-panel"><span className="eyebrow">YOUR MOMENTUM</span><h2>Progress across your work</h2><div className="progress-ring-wrap"><div className="progress-ring" style={{'--progress':(tasks.length?completed/tasks.length*100:0)+'%'} as React.CSSProperties}><div><strong>{tasks.length?Math.round(completed/tasks.length*100):0}%</strong><span>completed</span></div></div></div><div className="progress-stats"><div><strong>{completed}</strong><span>Completed</span></div><div><strong>{activeTasks.length}</strong><span>Open tasks</span></div></div></section></div><div className="section-heading"><h2>Your workspaces</h2><button className="text-button" onClick={()=>setPage('Workspaces')}>Manage spaces <ArrowRight size={14}/></button></div><div className="workspace-grid">{workspaces.map(w=><button className="workspace-card" key={w.id} onClick={()=>loadWorkspace(w.id)}><span className="workspace-dot large" style={{background:w.color}}/><strong>{w.name}</strong><span className="muted">{tasks.filter(t=>t.workspace_id===w.id).length} tasks</span><ArrowRight size={16}/></button>)}</div></>}
@@ -479,7 +479,7 @@ function AcademicPlanner({workspaces,onRefresh}:{workspaces:Workspace[];onRefres
 }
 
 
-function UniversalCapturePage({workspaces}:{workspaces:Workspace[]}){
+function UniversalCapturePage({workspaces,setPage}:{workspaces:Workspace[];setPage:(page:string)=>void}){
  const [body,setBody]=useState(''),[workspaceId,setWorkspaceId]=useState(''),[busy,setBusy]=useState(false),[implementing,setImplementing]=useState(false),[noteId,setNoteId]=useState(''),[suggestions,setSuggestions]=useState<any[]>([]),[summary,setSummary]=useState(''),[analysisMode,setAnalysisMode]=useState(''),[notice,setNotice]=useState('');
  async function analyse(){
   if(!body.trim())return;setBusy(true);setNotice('');
@@ -491,16 +491,15 @@ function UniversalCapturePage({workspaces}:{workspaces:Workspace[]}){
  async function implement(){
   const chosen=suggestions.filter(x=>x.approved);if(!chosen.length)return;
   if(chosen.some(x=>x.kind==='record'&&!x.workspaceId)){setNotice('Choose a workspace for every record before implementing.');return;}
-  setImplementing(true);let created=0;const errors:any[]=[];
+  setImplementing(true);let created=0,sourceLinked=false;const errors:any[]=[];
   for(const item of chosen){
    try{
     if(item.kind==='thought'){
-     const firstThought=!suggestions.some(x=>x.kind==='thought'&&x.created);
-     await json('/api/thoughts',post({title:item.title,originalText:item.body,entryType:item.entryType,stage:'exploring',workspaceId:item.workspaceId||null,sourceNoteId:firstThought?noteId:null}));
+     await json('/api/thoughts',post({title:item.title,originalText:item.body,entryType:item.entryType,stage:'exploring',workspaceId:item.workspaceId||null,sourceNoteId:sourceLinked?null:noteId}));sourceLinked=true;
     }else if(item.kind==='record'){
      await json('/api/workspaces/'+item.workspaceId+'/records',post({title:item.title,body:item.body,recordType:item.recordType}));
     }else{
-     await json('/api/tasks',post({title:item.title,details:item.body,plannedDate:item.plannedDate||todayLocal(),workspaceId:item.workspaceId||null,priority:item.priority||'medium',status:'not_started'}));
+     await json('/api/tasks',post({title:item.title,details:item.body,plannedDate:item.plannedDate||null,workspaceId:item.workspaceId||null,priority:item.priority||'medium',status:'not_started'}));
     }
     created++;setSuggestions(old=>old.map(x=>x.id===item.id?{...x,approved:false,created:true}:x));
    }catch(e:any){errors.push(item.title+': '+(e.message||'Could not create item.'));}
