@@ -155,8 +155,9 @@ function App(){
  const workspaceProjects=projects.filter(p=>(p as any).workspace_id===workspaceId);
  const workspaceDone=workspaceTasks.filter(t=>t.status==='completed').length;
  const workspaceOpen=workspaceTasks.filter(t=>t.status!=='completed'&&t.status!=='cancelled'&&!t.paused_until);
+ const workspaceOverdue=workspaceOpen.filter(t=>t.planned_date&&t.planned_date<todayLocal()).sort((a,b)=>(a.planned_date||'').localeCompare(b.planned_date||''));
  const workspaceUpcoming=workspaceOpen.filter(t=>t.planned_date&&t.planned_date>=todayLocal()).sort((a,b)=>(a.planned_date||'').localeCompare(b.planned_date||'')).slice(0,6);
- const workspacePriority=workspaceOpen.filter(t=>t.priority==='urgent'||t.priority==='high').slice(0,5);
+ const workspacePriority=workspaceOpen.filter(t=>(t.priority==='urgent'||t.priority==='high')&&(!t.planned_date||t.planned_date>=todayLocal())).slice(0,5);
  const workspaceProgress=workspaceTasks.length?Math.round(workspaceDone/workspaceTasks.length*100):0;
 
  const workspaceRoutines=routines.filter(r=>r.workspace_id===workspaceId||!r.workspace_id);
@@ -190,23 +191,32 @@ function App(){
   <button onClick={()=>setWorkspaceTab('Goals')}><span>GOALS</span><strong>{workspaceGoals.length}</strong><small>Active directions</small></button>
   <button onClick={()=>setWorkspaceTab('Routines')}><span>ROUTINES</span><strong>{workspaceRoutines.filter(r=>r.active&&!r.paused_until).length}</strong><small>Ongoing practices</small></button>
  </div>
- <div className="workspace-section-heading"><div><span className="eyebrow">YOUR ENVIRONMENT</span><h2>Explore this workspace</h2><p className="muted">Move between the different parts of this area.</p></div><button className="text-button" onClick={()=>setShowSection(true)}>Customise sections <Plus size={14}/></button></div>
- <div className="workspace-launch-grid">
-  <button className="workspace-launch-card tone-sand" onClick={()=>setWorkspaceTab('Notes')}><span className="workspace-launch-icon"><BookOpen size={19}/></span><strong>Notes & records</strong><small>Keep observations, decisions and useful information</small><span className="workspace-launch-count">{records.length} records <ArrowRight size={13}/></span></button>
-  <button className="workspace-launch-card tone-lavender" onClick={()=>setWorkspaceTab('Context')}><span className="workspace-launch-icon"><Sparkles size={19}/></span><strong>Context & knowledge</strong><small>Background, processes, references and important details</small><span className="workspace-launch-count">{contextEntries.length} entries <ArrowRight size={13}/></span></button>
-  <button className="workspace-launch-card tone-green" onClick={()=>setWorkspaceTab('Projects')}><span className="workspace-launch-icon"><FolderKanban size={19}/></span><strong>Projects</strong><small>Bring related work together around outcomes</small><span className="workspace-launch-count">{workspaceProjects.length} projects <ArrowRight size={13}/></span></button>
-  <button className="workspace-launch-card tone-blue" onClick={()=>setWorkspaceTab('Calendar')}><span className="workspace-launch-icon"><CalendarDays size={19}/></span><strong>Dates & calendar</strong><small>See the commitments and milestones ahead</small><span className="workspace-launch-count">Open calendar <ArrowRight size={13}/></span></button>
-  <button className="workspace-launch-card tone-rose" onClick={()=>setWorkspaceTab('Goals')}><span className="workspace-launch-icon"><Target size={19}/></span><strong>Goals & direction</strong><small>Track what this area is moving towards</small><span className="workspace-launch-count">{workspaceGoals.length} active goals <ArrowRight size={13}/></span></button>
-  <button className="workspace-launch-card tone-yellow" onClick={()=>setWorkspaceTab('Tasks')}><span className="workspace-launch-icon"><ListChecks size={19}/></span><strong>Tasks & execution</strong><small>Manage the work that needs to happen</small><span className="workspace-launch-count">{workspaceOpen.length} open tasks <ArrowRight size={13}/></span></button>
- </div>
- <div className="workspace-home-columns">
-  <section className="workspace-home-section workspace-home-upcoming"><div className="workspace-section-title"><div><span className="eyebrow">COMING UP</span><h3>Next on your list</h3></div><button className="text-button" onClick={()=>setWorkspaceTab('Tasks')}>View tasks <ArrowRight size={13}/></button></div>
-   {workspaceUpcoming.slice(0,5).map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>openEditTask(t)} onDelete={()=>removeTask(t)} onDetail={()=>openTaskDetail(t)}/>)}
-   {!workspaceUpcoming.length&&<Empty icon={CalendarDays} title="Nothing scheduled yet" desc="Tasks with planned dates will appear here."/>}
+ <div className="workspace-overview-heading"><div><span className="eyebrow">WORKSPACE OVERVIEW</span><h2>What needs your attention</h2><p className="muted">A working view of deadlines, priorities and the work already in motion.</p></div><button className="text-button" onClick={()=>setShowSection(true)}>Customise sections <Plus size={14}/></button></div>
+ <div className="workspace-action-grid">
+  <section className="workspace-home-section workspace-attention-panel">
+   <div className="workspace-section-title"><div><span className="eyebrow">PRIORITIES</span><h3>Needs attention</h3></div><button className="text-button" onClick={()=>setWorkspaceTab('Tasks')}>All tasks <ArrowRight size={13}/></button></div>
+   {workspaceOverdue.length>0&&<div className="workspace-alert-line"><span>{workspaceOverdue.length} overdue</span><small>Review the dates or move these tasks forward.</small></div>}
+   {workspaceOverdue.slice(0,3).map(t=><div className="workspace-task-entry" key={t.id}><TaskRow task={t} onToggle={()=>toggleTask(t)} onEdit={()=>openEditTask(t)} onDelete={()=>removeTask(t)} onDetail={()=>openTaskDetail(t)}/><small className="workspace-task-date overdue">Was due {dateLabel(t.planned_date||'')}</small></div>)}
+   {workspacePriority.slice(0,3).map(t=><div className="workspace-task-entry" key={t.id}><TaskRow task={t} onToggle={()=>toggleTask(t)} onEdit={()=>openEditTask(t)} onDelete={()=>removeTask(t)} onDetail={()=>openTaskDetail(t)}/><small className="workspace-task-date">{t.priority==='urgent'?'Urgent':'High priority'}{t.planned_date?' · '+dateLabel(t.planned_date):' · No date set'}</small></div>)}
+   {!workspaceOverdue.length&&!workspacePriority.length&&<Empty icon={CheckCircle2} title="No urgent items" desc="High-priority and overdue tasks will appear here when you have them."/>}
   </section>
-  <section className="workspace-home-section"><div className="workspace-section-title"><div><span className="eyebrow">RECENT DEVELOPMENTS</span><h3>What's changed</h3></div><button className="text-button" onClick={()=>setWorkspaceTab('Activity')}>History <ArrowRight size={13}/></button></div>
-   {records.slice(0,4).map(r=><div className="workspace-development-row" key={r.id}><span className="workspace-development-dot"/><div><strong>{r.title}</strong><small>{String(r.record_type||'record').replaceAll('_',' ')} · {r.created_at?dateLabel(String(r.created_at).slice(0,10)): 'Saved'}</small><p>{String(r.body||'').slice(0,125)||'Saved in this workspace'}</p></div></div>)}
-   {!records.length&&<Empty icon={FileText} title="Your history starts here" desc="Notes, decisions and other workspace records will appear here."/>}
+  <section className="workspace-home-section workspace-next-panel">
+   <div className="workspace-section-title"><div><span className="eyebrow">UP NEXT</span><h3>Upcoming work</h3></div><button className="text-button" onClick={()=>setWorkspaceTab('Calendar')}>Calendar <ArrowRight size={13}/></button></div>
+   {workspaceUpcoming.slice(0,5).map(t=><div className="workspace-upcoming-row" key={t.id}><button className="workspace-upcoming-copy" onClick={()=>openTaskDetail(t)}><strong>{t.title}</strong><small>{t.planned_date?dateLabel(t.planned_date,{weekday:'short',month:'short',day:'numeric'}):'No date set'}</small></button><span className={'workspace-priority-tag '+(t.priority||'medium')}>{t.priority||'medium'}</span></div>)}
+   {!workspaceUpcoming.length&&<Empty icon={CalendarDays} title="Nothing scheduled ahead" desc="Add a planned date to a task and it will appear here."/>}
+   <button className="workspace-inline-add" onClick={()=>openNewTask(workspaceId)}><Plus size={14}/> Add a task to this workspace</button>
+  </section>
+ </div>
+ <div className="workspace-overview-lower">
+  <section className="workspace-home-section workspace-project-panel"><div className="workspace-section-title"><div><span className="eyebrow">WORK IN MOTION</span><h3>Projects</h3></div><button className="text-button" onClick={()=>setWorkspaceTab('Projects')}>All projects <ArrowRight size={13}/></button></div>
+   {workspaceProjects.filter(p=>p.status!=='completed').slice(0,4).map(p=><div className="workspace-project-entry" key={p.id}><div><strong>{p.title}</strong><small>{p.target_date?'Target · '+dateLabel(p.target_date):'No target date set'}</small></div><span>{String(p.status||'active').replaceAll('_',' ')}</span></div>)}
+   {!workspaceProjects.filter(p=>p.status!=='completed').length&&<Empty icon={FolderKanban} title="No active projects yet" desc="Create a project when several tasks or decisions belong to the same outcome."/>}
+  </section>
+  <section className="workspace-home-section workspace-library-panel"><div className="workspace-section-title"><div><span className="eyebrow">REFERENCE & HISTORY</span><h3>Knowledge in this space</h3></div></div>
+   <button className="workspace-resource-row" onClick={()=>setWorkspaceTab('Thoughts & Ideas')}><span className="workspace-resource-icon tone-lavender"><Sparkles size={16}/></span><span><strong>Thoughts & ideas</strong><small>Develop questions, observations and possibilities</small></span><ArrowRight size={14}/></button>
+   <button className="workspace-resource-row" onClick={()=>setWorkspaceTab('Context')}><span className="workspace-resource-icon tone-blue"><BookOpen size={16}/></span><span><strong>Workspace context</strong><small>{contextEntries.length} saved entries and background details</small></span><ArrowRight size={14}/></button>
+   <button className="workspace-resource-row" onClick={()=>setWorkspaceTab('Notes')}><span className="workspace-resource-icon tone-sand"><FileText size={16}/></span><span><strong>Notes & records</strong><small>{records.length} saved records, decisions and observations</small></span><ArrowRight size={14}/></button>
+   <button className="workspace-resource-row" onClick={()=>setWorkspaceTab('Activity')}><span className="workspace-resource-icon tone-green"><History size={16}/></span><span><strong>Activity history</strong><small>See how this workspace has developed</small></span><ArrowRight size={14}/></button>
   </section>
  </div>
  <div className="workspace-home-footer"><div><span className="eyebrow">MAKE THIS SPACE YOURS</span><strong>Shape the way this workspace works</strong><p className="muted">Add custom sections as your needs change. Your business, studies, ministry and personal projects do not need the same structure.</p></div><button className="secondary-button" onClick={()=>setShowSection(true)}>Manage sections <Plus size={14}/></button></div>
