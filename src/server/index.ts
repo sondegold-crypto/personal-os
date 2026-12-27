@@ -695,8 +695,11 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
  await ensureLifePhasesSchema(c.env.DB);
  const id=c.req.param('id'),log=await c.env.DB.prepare('SELECT * FROM daylogs WHERE id=? AND user_id=?').bind(id,u.id).first<any>();
  if(!log)return c.json({error:'DayLog entry not found.'},404);
- const b=await c.req.json<any>(),items=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved):[];
- if(!items.length)return c.json({error:'Select at least one suggestion to implement.'},400);
+ const b=await c.req.json<any>(),requested=Array.isArray(b.suggestions)?b.suggestions.filter((x:any)=>x&&x.approved&&typeof x.id==='string').map((x:any)=>x.id):[];
+ let saved:any[]=[];try{saved=JSON.parse(log.suggestions_json||'[]');}catch{return c.json({error:'This DayLog entry has invalid saved suggestions. No changes were applied.'},409);}
+ const requestedIds=new Set(requested),items=saved.filter((x:any)=>requestedIds.has(x.id)&&!x.applied);
+ if(!items.length)return c.json({error:'Select at least one new suggestion to implement.'},400);
+ if(items.length!==requestedIds.size)return c.json({error:'One or more selected suggestions are no longer available. Refresh the DayLog entry and review it again.'},409);
  const [tasks,routines]=await Promise.all([c.env.DB.prepare('SELECT id FROM tasks WHERE user_id=?').bind(u.id).all(),c.env.DB.prepare('SELECT id FROM routines WHERE user_id=?').bind(u.id).all()]);const validIds=new Set((tasks.results||[]).map((x:any)=>x.id)),validRoutineIds=new Set((routines.results||[]).map((x:any)=>x.id));
  let updated=0,created=0,notes=0,skipped=0,routinesCreated=0,routinesUpdated=0;
  for(const item of items){
@@ -705,8 +708,8 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
    const old=await c.env.DB.prepare('SELECT * FROM tasks WHERE id=? AND user_id=?').bind(item.matchedTaskId,u.id).first<any>();if(!old){skipped++;continue;}
    const sets:string[]=[],vals:unknown[]=[];
    const allowed=['not_started','in_progress','halfway','waiting','completed'];
-   if(allowed.includes(item.status)&&item.status!==old.status){sets.push('status=?');vals.push(item.status);await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'status_changed',old.status,item.status,'Updated from approved DayLog');}
-   if(item.plannedDate&&/^\d{4}-\d{2}-\d{2}$/.test(item.plannedDate)&&item.plannedDate!==old.planned_date){sets.push('planned_date=?');vals.push(item.plannedDate);await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'rescheduled',old.planned_date||'',item.plannedDate,'Updated from approved DayLog');}
+   if(allowed.includes(item.status)&&item.status!==old.status){sets.push('status=?');vals.push(item.status);await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'status_changed',old.status,item.status,'Updated from approved DayLog').run();}
+   if(item.plannedDate&&/^\d{4}-\d{2}-\d{2}$/.test(item.plannedDate)&&item.plannedDate!==old.planned_date){sets.push('planned_date=?');vals.push(item.plannedDate);await c.env.DB.prepare('INSERT INTO task_history(id,user_id,task_id,action,old_value,new_value,reason) VALUES(?,?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,old.id,'rescheduled',old.planned_date||'',item.plannedDate,'Updated from approved DayLog').run();}
    if(item.hardDeadline&&/^\d{4}-\d{2}-\d{2}$/.test(item.hardDeadline)&&item.hardDeadline!==old.hard_deadline){sets.push('hard_deadline=?');vals.push(item.hardDeadline);}
    if(sets.length){if(item.status==='completed')sets.push('completed_at=CURRENT_TIMESTAMP');else if(item.status)sets.push('completed_at=NULL');sets.push('updated_at=CURRENT_TIMESTAMP');vals.push(old.id,u.id);await c.env.DB.prepare('UPDATE tasks SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...vals).run();updated++;}else skipped++;
   }else if(item.action==='create_task'){
@@ -733,8 +736,10 @@ app.post('/api/daylogs/:id/implement',async(c)=>{
    await c.env.DB.prepare('INSERT INTO context_entries(id,user_id,workspace_id,title,body,entry_type) VALUES(?,?,?,?,?,?)').bind(crypto.randomUUID(),u.id,item.workspaceId&&await ownsWorkspace(c,u.id,String(item.workspaceId))?String(item.workspaceId):null,'DayLog context · '+lagosDate(),body,'daylog').run();notes++;
   }else skipped++;
  }
- await c.env.DB.prepare('UPDATE daylogs SET suggestions_json=? WHERE id=? AND user_id=?').bind(JSON.stringify(items),id,u.id).run();
- return c.json({ok:true,updated,created,notes,skipped,routinesCreated,routinesUpdated});
+ const completedIds=new Set(items.map((x:any)=>x.id));
+ const updatedSuggestions=saved.map((x:any)=>completedIds.has(x.id)?{...x,approved:true,applied:true}:x);
+ await c.env.DB.prepare('UPDATE daylogs SET suggestions_json=? WHERE id=? AND user_id=?').bind(JSON.stringify(updatedSuggestions),id,u.id).run();
+ return c.json({ok:true,updated,created,notes,skipped,routinesCreated,routinesUpdated,implemented:items.length});
 });
 
 
