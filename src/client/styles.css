@@ -889,3 +889,31 @@ body{background:var(--os-paper)}
 .workspace-nav-order-row{padding:7px 10px}
 @media(max-width:850px){.workspace-home-module-grid{grid-template-columns:1fr}}
 @media(max-width:600px){.workspace-home-module-grid{gap:10px}.workspace-module-row{padding:8px}.workspace-order-controls .icon-button{width:32px;height:32px}}
+
+
+/* Workspace areas: purposeful, editable subspaces */
+.workspace-custom-areas{margin:24px 0 22px;padding:20px 21px;border:1px solid var(--os-line);border-radius:17px;background:linear-gradient(135deg,#FAF8F1 0%,#F7F8F3 100%)}
+.workspace-custom-areas .workspace-section-title{align-items:flex-start;margin-bottom:15px}
+.workspace-custom-areas .workspace-section-title h3{font:600 20px 'Playfair Display',serif;color:#354236;margin:5px 0}
+.workspace-custom-areas .workspace-section-title p{font-size:11px;margin:5px 0 0}
+.workspace-custom-area-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+.workspace-custom-area-card{--area-bg:#E8EFE4;--area-ink:#58714F;position:relative;min-height:156px;border:1px solid rgba(72,91,68,.09);border-radius:14px;background:var(--area-bg);overflow:hidden}
+.workspace-custom-area-card.area-tone-1{--area-bg:#F2EBDD;--area-ink:#8C7046}
+.workspace-custom-area-card.area-tone-2{--area-bg:#ECE7F1;--area-ink:#7D6A91}
+.workspace-custom-area-card.area-tone-3{--area-bg:#E7EDF2;--area-ink:#5E7895}
+.workspace-custom-area-card.area-tone-4{--area-bg:#F1E6E4;--area-ink:#966C68}
+.workspace-custom-area-open{width:100%;height:100%;min-height:156px;padding:16px 17px 37px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;text-align:left;background:transparent;color:#354236}
+.workspace-area-kicker{font-size:8px;letter-spacing:1.1px;text-transform:uppercase;font-weight:700;color:var(--area-ink)}
+.workspace-custom-area-open strong{font:600 17px 'Playfair Display',serif}
+.workspace-custom-area-open small{font-size:10px;line-height:1.55;color:#6E776D;max-width:280px}
+.workspace-area-count{display:flex;align-items:center;gap:6px;margin-top:auto;font-size:9px;font-weight:700;color:var(--area-ink)}
+.workspace-area-edit{position:absolute;right:10px;bottom:10px;padding:5px 9px;border-radius:7px;background:rgba(255,255,255,.62);color:var(--area-ink);font-size:9px;font-weight:700}
+.workspace-area-detail{display:grid;gap:18px}
+.workspace-area-detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:23px;border:1px solid var(--os-line);border-radius:17px;background:linear-gradient(125deg,#F4F0E5,#EDF2E9)}
+.workspace-area-detail-head h2{font:600 27px 'Playfair Display',serif;color:#354236;margin:6px 0}
+.workspace-area-detail-head p{font-size:11px;max-width:540px}
+.workspace-area-detail-actions{display:flex;gap:8px;flex-wrap:wrap}
+.workspace-area-records{padding:20px;border:1px solid var(--os-line);border-radius:15px;background:var(--os-white)}
+.workspace-area-delete{justify-self:start;color:#986B68}
+@media(max-width:850px){.workspace-custom-area-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.workspace-custom-areas{padding:14px}.workspace-custom-area-grid{grid-template-columns:1fr}.workspace-custom-area-card,.workspace-custom-area-open{min-height:135px}.workspace-area-detail-head{display:grid;padding:17px}.workspace-area-detail-head h2{font-size:24px}.workspace-area-detail-actions{width:100%}.workspace-area-detail-actions button{flex:1}}
