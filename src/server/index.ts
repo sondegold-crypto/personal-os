@@ -48,7 +48,13 @@ function parseAIJson(value:any):any {
 }
 
 
-function isValidDateOnly(value:any): boolean { if(typeof value!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false;const date=new Date(value+'T00:00:00Z');return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value; }\n\nfunction lagosDate(offsetDays = 0): string {
+function isValidDateOnly(value:any): boolean {
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+ const date=new Date(value+'T00:00:00Z');
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
+
+function lagosDate(offsetDays = 0): string {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
   const value = (key: string) => Number(parts.find(part => part.type === key)?.value || 0);
   return new Date(Date.UTC(value('year'), value('month') - 1, value('day') + offsetDays)).toISOString().slice(0, 10);
