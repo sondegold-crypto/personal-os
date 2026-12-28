@@ -1029,7 +1029,7 @@ body{background:var(--os-paper)}
 .workspace-pattern-card-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
 .workspace-pattern-type{font-size:11px;text-transform:capitalize;color:var(--text-secondary,#69736a)}
 .workspace-pattern-confirmed{background:rgba(74,100,68,.12);color:#426044}
-.workspace-pattern-title{width:100%;padding:7px 0;border:0;border-bottom:1px solid rgba(74,100,68,.16);background:transparent;color:var(--text-primary,#263229);font:600 16px inherit;outline:none}
+.workspace-pattern-title{width:100%;padding:7px 0;border:0;border-bottom:1px solid rgba(74,100,68,.16);background:transparent;color:var(--text-primary,#263229);font-family:inherit;font-size:16px;font-weight:600;outline:none}
 .workspace-pattern-title:focus{border-bottom-color:#71866a}
 .workspace-pattern-description{width:100%;margin-top:10px;padding:9px 10px;border:1px solid rgba(74,100,68,.13);border-radius:9px;background:rgba(245,241,232,.5);color:var(--text-secondary,#59645a);font:inherit;font-size:13px;line-height:1.5;resize:vertical}
 .workspace-pattern-evidence{display:grid;gap:9px;margin-top:15px}
