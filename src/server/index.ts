@@ -23,7 +23,7 @@ function parseAIJson(value:any):any {
   if(typeof node==='string'){if(node.trim())candidates.push(node.trim());return;}
   if(Array.isArray(node)){for(const item of node)visit(item,depth+1);return;}
   if(typeof node!=='object')return;
-  if(Array.isArray(node.suggestions)||Array.isArray(node.projects)||Array.isArray(node.tasks)){candidates.push(JSON.stringify(node));return;}
+  if(Array.isArray(node.suggestions)||Array.isArray(node.projects)||Array.isArray(node.tasks)||Array.isArray(node.patterns)){candidates.push(JSON.stringify(node));return;}
   const preferred=['choices','output_text','text','content','message','delta','output','response','result','generated_text','tool_calls','function','arguments'];
   for(const key of preferred)if(node[key]!==undefined&&node[key]!==null)visit(node[key],depth+1);
   const ignored=new Set(['id','object','created','model','service_tier','usage','prompt_logprobs','prompt_token_ids','prompt_text','kv_transfer_params','ec_transfer_params','metrics','finish_reason','index']);
@@ -640,7 +640,7 @@ app.post('/api/personal-patterns/analyse',async(c)=>{
    {role:'user',content:JSON.stringify(compact)}
   ],temperature:0.15,max_tokens:2800,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
   const parsed=parseAIJson(result),existing=await c.env.DB.prepare("SELECT title FROM personal_pattern_insights WHERE user_id=? AND status IN ('confirmed','dismissed')").bind(u.id).all(),protectedTitles=new Set((existing.results||[]).map((x:any)=>String(x.title).toLowerCase()));
-  const sourceIds=new Set([...(notes.results||[]).map((x:any)=>String(x.id)),...(logs.results||[]).map((x:any)=>String(x.id)),...(tasks.results||[]).map((x:any)=>String(x.id))]);
+  const sourceIds=new Set([...(notes.results||[]).map((x:any)=>String(x.id)),...(logs.results||[]).map((x:any)=>String(x.id)),...(tasks.results||[]).map((x:any)=>String(x.id)),...(routines.results||[]).map((x:any)=>String(x.id))]);
   const patterns=(Array.isArray(parsed.patterns)?parsed.patterns:[]).slice(0,8).map((p:any)=>({type:String(p.type||'recurring_intention').slice(0,50),title:String(p.title||'').trim().slice(0,160),description:String(p.description||'').trim().slice(0,700),evidence:(Array.isArray(p.evidence)?p.evidence:[]).filter((e:any)=>sourceIds.has(String(e.sourceId))).slice(0,6).map((e:any)=>({sourceType:String(e.sourceType||'record').slice(0,40),sourceId:String(e.sourceId),sourceTitle:String(e.sourceTitle||'').slice(0,160),excerpt:String(e.excerpt||'').slice(0,350)}))})).filter((p:any)=>p.title&&p.description&&p.evidence.length>=2&&!protectedTitles.has(p.title.toLowerCase()));
   const statements=patterns.map((p:any)=>c.env.DB.prepare("INSERT INTO personal_pattern_insights(id,user_id,pattern_type,title,description,evidence_json,status) VALUES(?,?,?,?,?,?,'suggested')").bind(crypto.randomUUID(),u.id,p.type,p.title,p.description,JSON.stringify(p.evidence)));
   if(statements.length)await c.env.DB.batch(statements);
