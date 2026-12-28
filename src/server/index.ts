@@ -607,7 +607,7 @@ app.post('/api/year-planner/monthly-plan',async(c)=>{
  const b=await c.req.json<any>(),year=Number(b.year),month=Number(b.month);
  if(!Number.isInteger(year)||year<2000||year>2100||!Number.isInteger(month)||month<1||month>12)return c.json({error:'Choose a valid planning month.'},400);
  const monthStart=year+'-'+String(month).padStart(2,'0')+'-01',monthEnd=new Date(Date.UTC(year,month,0,12)).toISOString().slice(0,10),quarter='Q'+(Math.floor((month-1)/3)+1);
- const first=new Date(Date.UTC(year,month-1,1,12)),last=new Date(Date.UTC(year,month,0,12)),offset=(first.getUTCDay()+6)%7,weekWindows=[];
+ const first=new Date(Date.UTC(year,month-1,1,12)),last=new Date(Date.UTC(year,month,0,12)),offset=(first.getUTCDay()+6)%7,weekWindows:any[]=[];
  let cursor=new Date(first);cursor.setUTCDate(cursor.getUTCDate()-offset);
  while(cursor<=last&&weekWindows.length<6){const start=new Date(cursor),end=new Date(cursor);end.setUTCDate(end.getUTCDate()+6);const clippedStart=start<first?first:start,clippedEnd=end>last?last:end;weekWindows.push({week:weekWindows.length+1,start:clippedStart.toISOString().slice(0,10),end:clippedEnd.toISOString().slice(0,10)});cursor.setUTCDate(cursor.getUTCDate()+7);}
  const [goals,notes,plan,existing,workspaces]=await Promise.all([
