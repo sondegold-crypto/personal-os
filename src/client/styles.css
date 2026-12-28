@@ -1044,3 +1044,54 @@ body{background:var(--os-paper)}
 .workspace-pattern-dismissed-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(74,100,68,.1);font-size:13px}
 .workspace-pattern-dismissed-row span{flex:1}
 @media(max-width:760px){.workspace-pattern-learning{padding:17px;border-radius:16px}.workspace-pattern-heading{display:flex;flex-direction:column}.workspace-pattern-heading>.primary-button{width:100%;justify-content:center}.workspace-pattern-list{grid-template-columns:1fr}.workspace-pattern-evidence-item{grid-template-columns:72px minmax(0,1fr)}.workspace-pattern-dismissed-row{flex-wrap:wrap}}
+
+
+/* Year Planner navigation and month planning */
+.year-planner-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:22px 0 24px;padding:8px;border:1px solid rgba(74,100,68,.13);border-radius:18px;background:linear-gradient(120deg,#f7f3e9,#fbfaf6)}
+.year-planner-tabs>button{position:relative;display:flex;align-items:center;gap:11px;min-width:0;padding:13px 14px;border:1px solid transparent;border-radius:13px;background:transparent;text-align:left;color:var(--text-secondary,#687267);cursor:pointer;transition:background .18s,border-color .18s,transform .18s}
+.year-planner-tabs>button:hover{background:rgba(255,255,255,.72);transform:translateY(-1px)}
+.year-planner-tabs>button.active{background:#fff;border-color:rgba(74,100,68,.2);box-shadow:0 5px 18px rgba(44,57,40,.06);color:#314b35}
+.year-tab-number{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;border-radius:10px;background:rgba(74,100,68,.09);font-size:11px;font-weight:700;color:#597252}
+.year-planner-tabs>button.active .year-tab-number{background:#4A6444;color:#fff}
+.year-tab-copy{display:grid;gap:3px;min-width:0}
+.year-tab-copy strong{font-size:13px;font-weight:700;white-space:nowrap}
+.year-tab-copy small{font-size:11px;color:#7b8379;white-space:nowrap}
+.year-tab-indicator{position:absolute;right:10px;top:10px;width:7px;height:7px;border-radius:50%;background:#7d966e}
+.monthly-planner-panel{display:grid;gap:20px}
+.month-planner-welcome{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:26px 28px;border:1px solid rgba(74,100,68,.16);border-radius:22px;background:linear-gradient(120deg,#f2eedf 0%,#f7f4e9 54%,#edf2e9 100%)}
+.month-planner-welcome h2{margin:6px 0 8px;font-size:clamp(23px,3vw,32px);letter-spacing:-.03em;color:#344a36}
+.month-planner-welcome p{max-width:620px;margin:0;color:#697368;line-height:1.6;font-size:13px}
+.month-welcome-mark{display:grid;justify-items:center;gap:3px;flex:0 0 92px;padding:13px 10px;border:1px solid rgba(74,100,68,.16);border-radius:18px;background:rgba(255,255,255,.64);color:#5c7654}
+.month-welcome-mark strong{font-size:23px;line-height:1.1}
+.month-welcome-mark small{font-size:11px;color:#7c867a}
+.month-planner-mode{display:grid;grid-template-columns:minmax(160px,.7fr) minmax(0,2fr);gap:18px;align-items:center;padding:18px 20px;border:1px solid rgba(74,100,68,.13);border-radius:17px;background:#fff}
+.month-planner-mode>div:first-child strong{font-size:14px;color:#3d4d3c}
+.month-planner-mode>div:first-child p{margin:5px 0 0;font-size:12px;line-height:1.5;color:#7a8378}
+.month-mode-options{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.month-mode-options button{display:grid;gap:5px;padding:13px 14px;border:1px solid #e7e9e1;border-radius:13px;background:#fbfbf8;text-align:left;cursor:pointer}
+.month-mode-options button.selected{border-color:#7d9673;background:#f0f4eb;box-shadow:inset 0 0 0 1px rgba(74,100,68,.12)}
+.month-mode-options strong{font-size:12px;color:#3d4d3c}
+.month-mode-options small{font-size:11px;line-height:1.45;color:#7b8478}
+.month-picker-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.month-picker-heading>div:first-child{display:grid;gap:3px}
+.month-picker-heading>div:first-child strong{font-size:17px;color:#354936}
+.month-year-controls{display:flex;gap:7px}
+.month-picker-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.month-picker-grid button{display:grid;gap:5px;min-width:0;padding:13px 14px;border:1px solid rgba(74,100,68,.13);border-radius:14px;background:#fff;text-align:left;cursor:pointer;transition:transform .16s,border-color .16s,background .16s}
+.month-picker-grid button:hover{transform:translateY(-2px);border-color:#a8b79e}
+.month-picker-grid button.active{border-color:#6f8966;background:#edf3e9;box-shadow:inset 0 0 0 1px rgba(74,100,68,.12)}
+.month-picker-grid button>span{font-size:10px;font-weight:700;letter-spacing:.08em;color:#8a9686}
+.month-picker-grid button strong{font-size:14px;color:#3d4d3c}
+.month-picker-grid button small{font-size:10px;color:#818a7f}
+.month-planner-controls{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 18px;border-radius:15px;background:#f6f4ed;border:1px solid rgba(74,100,68,.12)}
+.month-planner-controls>div{display:grid;gap:4px}
+.month-planner-controls>div strong{font-size:16px;color:#354936}
+.month-planner-controls>div small{font-size:11px;color:#778174}
+.monthly-planner-panel .monthly-week-card{border:1px solid rgba(74,100,68,.14);border-radius:17px;background:#fff;box-shadow:0 3px 14px rgba(39,55,38,.035)}
+.monthly-planner-panel .monthly-week-head{padding-bottom:12px;border-bottom:1px solid #edf0e9}
+.monthly-planner-panel .monthly-week-card>textarea{margin-top:12px}
+.monthly-planner-panel .monthly-task-suggestion{border-color:#edf0e9;border-radius:12px;background:#fbfbf8}
+.monthly-planner-panel .monthly-focus-block{padding:18px;border:1px solid rgba(74,100,68,.14);border-radius:16px;background:#f6f4ed}
+.monthly-planner-panel .monthly-focus-block textarea{margin-top:9px;background:#fff}
+@media(max-width:800px){.year-planner-tabs{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:6px}.year-planner-tabs>button{padding:11px 9px}.year-tab-copy small{white-space:normal}.month-planner-mode{grid-template-columns:1fr}.month-picker-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:520px){.year-planner-tabs{margin:14px 0 18px}.year-planner-tabs>button{gap:7px;padding:10px 8px}.year-tab-number{width:26px;height:26px;flex-basis:26px}.year-tab-copy strong{font-size:12px}.year-tab-copy small{font-size:10px}.month-planner-welcome{padding:18px;border-radius:17px}.month-welcome-mark{flex-basis:70px;padding:10px 7px}.month-welcome-mark strong{font-size:19px}.month-mode-options{grid-template-columns:1fr}.month-picker-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.month-picker-grid button{padding:11px}.month-planner-controls{align-items:stretch;flex-direction:column}.month-planner-controls>.primary-button{width:100%;justify-content:center}.month-year-controls button{padding:7px 9px}}
