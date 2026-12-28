@@ -359,7 +359,8 @@ app.post('/api/capture/analyse',async(c)=>{
    else summary=String(parsed.summary||'Your original entry is saved. No separate items were clear enough to suggest.');
   }catch{summary='Your original entry is saved in Jotter. AI could not organise it this time, so nothing has been suggested.';}
  }
- return c.json({noteId,sectionId:section.id,workspaceId:wid,analysisMode,summary,suggestions,message:'Your original entry is saved. Review each suggestion before creating anything.'},201);
+ suggestions=suggestions.map((item:any)=>({...item,areaName:areas.find((area:any)=>area.id===item.sectionId)?.name||''}));
+ return c.json({noteId,sectionId:section.id,workspaceId:wid,areas,analysisMode,summary,suggestions,message:'Your original entry is saved. Review each suggestion before creating anything.'},201);
 });
 
 /* Thought Library, structured development records linked to workspace context */
