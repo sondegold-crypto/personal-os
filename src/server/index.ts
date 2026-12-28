@@ -1372,6 +1372,87 @@ app.post('/api/planning/implement',async(c)=>{
 });
 
 
+
+async function ensureWorkspacePatternSchema(db:any){
+ await db.prepare("CREATE TABLE IF NOT EXISTS workspace_pattern_insights (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,pattern_type TEXT NOT NULL,title TEXT NOT NULL,description TEXT NOT NULL,evidence_json TEXT NOT NULL DEFAULT '[]',status TEXT NOT NULL DEFAULT 'suggested',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS workspace_pattern_lookup_idx ON workspace_pattern_insights(user_id,workspace_id,status,updated_at DESC)").run();
+}
+app.get('/api/workspaces/:id/patterns',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.param('id');if(!await ownsWorkspace(c,u.id,wid))return c.json({error:'Workspace not found.'},404);
+ await ensureWorkspacePatternSchema(c.env.DB);
+ const {results}=await c.env.DB.prepare("SELECT id,pattern_type,title,description,evidence_json,status,created_at,updated_at FROM workspace_pattern_insights WHERE user_id=? AND workspace_id=? ORDER BY CASE status WHEN 'suggested' THEN 0 WHEN 'confirmed' THEN 1 ELSE 2 END,updated_at DESC LIMIT 100").bind(u.id,wid).all();
+ return c.json({patterns:(results||[]).map((x:any)=>{let evidence:any[]=[];try{evidence=JSON.parse(String(x.evidence_json||'[]'))}catch{}return {...x,evidence}})});
+});
+app.post('/api/workspaces/:id/patterns/analyse',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.param('id');if(!await ownsWorkspace(c,u.id,wid))return c.json({error:'Workspace not found.'},404);
+ await ensureWorkspacePatternSchema(c.env.DB);await ensureWorkspaceRecordMetadataSchema(c.env.DB);await ensureThoughtLibrarySchema(c.env.DB);
+ if(!c.env.AI)return c.json({error:'Workspace pattern analysis is unavailable right now.'},503);
+ const [workspace,tasks,projects,records,thoughts,updates]=await Promise.all([
+  c.env.DB.prepare('SELECT name,description FROM workspaces WHERE id=? AND user_id=?').bind(wid,u.id).first<any>(),
+  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,updated_at FROM tasks WHERE user_id=? AND workspace_id=? ORDER BY updated_at DESC LIMIT 100").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT id,title,status,target_date,created_at FROM projects WHERE user_id=? AND workspace_id=? ORDER BY created_at DESC LIMIT 60").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT id,title,body,record_type,event_date,status,updated_at FROM workspace_records WHERE user_id=? AND workspace_id=? ORDER BY updated_at DESC LIMIT 100").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT id,title,original_text,summary,entry_type,stage,updated_at FROM thoughts WHERE user_id=? AND workspace_id=? AND archived_at IS NULL ORDER BY updated_at DESC LIMIT 60").bind(u.id,wid).all(),
+  c.env.DB.prepare("SELECT u.id,u.update_type,u.body,u.created_at,t.title AS thought_title FROM thought_updates u JOIN thoughts t ON t.id=u.thought_id WHERE u.user_id=? AND t.workspace_id=? AND t.archived_at IS NULL ORDER BY u.created_at DESC LIMIT 100").bind(u.id,wid).all()
+ ]);
+ const compact={
+  workspace:{name:workspace?.name||'Workspace',description:workspace?.description||''},
+  tasks:(tasks.results||[]).map((x:any)=>({id:x.id,title:x.title,details:String(x.details||'').slice(0,450),status:x.status,priority:x.priority,plannedDate:x.planned_date,updatedAt:x.updated_at})),
+  projects:(projects.results||[]).map((x:any)=>({id:x.id,title:x.title,status:x.status,targetDate:x.target_date,createdAt:x.created_at})),
+  records:(records.results||[]).map((x:any)=>({id:x.id,title:x.title,type:x.record_type,body:String(x.body||'').slice(0,900),eventDate:x.event_date,status:x.status,updatedAt:x.updated_at})),
+  thoughts:(thoughts.results||[]).map((x:any)=>({id:x.id,title:x.title,type:x.entry_type,stage:x.stage,summary:String(x.summary||'').slice(0,500),originalText:String(x.original_text||'').slice(0,700),updatedAt:x.updated_at})),
+  thoughtUpdates:(updates.results||[]).map((x:any)=>({id:x.id,thoughtTitle:x.thought_title,type:x.update_type,body:String(x.body||'').slice(0,700),createdAt:x.created_at}))
+ };
+ const evidenceKeys=new Set([
+  ...(tasks.results||[]).map((x:any)=>'task:'+x.id),
+  ...(projects.results||[]).map((x:any)=>'project:'+x.id),
+  ...(records.results||[]).map((x:any)=>'record:'+x.id),
+  ...(thoughts.results||[]).map((x:any)=>'thought:'+x.id),
+  ...(updates.results||[]).map((x:any)=>'thought_update:'+x.id)
+ ]);
+ try{
+  const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
+   {role:'system',content:"You analyse records from one Personal OS workspace only. Identify recurring activities, themes, operating patterns, repeated needs, planning friction, and areas receiving sustained attention. Do not describe a single isolated event as a pattern. Require evidence from at least two distinct saved records, unless one record clearly documents repeated occurrences. Do not infer personality, health, identity, motivation, or sensitive attributes. Do not treat mentions as commitments and never recommend creating a task merely because a pattern exists. Distinguish observed evidence from interpretation. Return at most 8 useful patterns. Each pattern needs type, concise title, plain description, and at least two evidence items with sourceType, sourceId, sourceTitle, excerpt. Valid sourceType values: task, project, record, thought, thought_update. Every evidence item must refer to a supplied ID and the exact workspace. Return JSON only: {patterns:[{type,title,description,evidence:[{sourceType,sourceId,sourceTitle,excerpt}]}]}."},
+   {role:'user',content:JSON.stringify(compact)}
+  ],temperature:0.15,max_tokens:2800,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
+  const parsed=parseAIJson(result);
+  const existing=await c.env.DB.prepare('SELECT title FROM workspace_pattern_insights WHERE user_id=? AND workspace_id=?').bind(u.id,wid).all();
+  const protectedTitles=new Set((existing.results||[]).map((x:any)=>String(x.title).trim().toLowerCase()));
+  const patterns=(Array.isArray(parsed.patterns)?parsed.patterns:[]).slice(0,8).map((p:any)=>({
+   type:String(p.type||'recurring_activity').slice(0,50),
+   title:String(p.title||'').trim().slice(0,160),
+   description:String(p.description||'').trim().slice(0,700),
+   evidence:(Array.isArray(p.evidence)?p.evidence:[]).filter((e:any)=>evidenceKeys.has(String(e.sourceType)+':'+String(e.sourceId))).slice(0,6).map((e:any)=>({sourceType:String(e.sourceType),sourceId:String(e.sourceId),sourceTitle:String(e.sourceTitle||'').slice(0,160),excerpt:String(e.excerpt||'').slice(0,350)}))
+  })).filter((p:any)=>p.title&&p.description&&p.evidence.length>=2&&!protectedTitles.has(p.title.toLowerCase()));
+  const statements=patterns.map((p:any)=>c.env.DB.prepare("INSERT INTO workspace_pattern_insights(id,user_id,workspace_id,pattern_type,title,description,evidence_json,status) VALUES(?,?,?,?,?,?,?,'suggested')").bind(crypto.randomUUID(),u.id,wid,p.type,p.title,p.description,JSON.stringify(p.evidence)));
+  if(statements.length)await c.env.DB.batch(statements);
+  const {results:all}=await c.env.DB.prepare("SELECT id,pattern_type,title,description,evidence_json,status,created_at,updated_at FROM workspace_pattern_insights WHERE user_id=? AND workspace_id=? ORDER BY CASE status WHEN 'suggested' THEN 0 WHEN 'confirmed' THEN 1 ELSE 2 END,updated_at DESC LIMIT 100").bind(u.id,wid).all();
+  return c.json({created:patterns.length,patterns:(all||[]).map((x:any)=>{let evidence:any[]=[];try{evidence=JSON.parse(String(x.evidence_json||'[]'))}catch{}return {...x,evidence}})});
+ }catch(e:any){return c.json({error:'Could not analyse this workspace. '+String(e?.message||'Please try again.')},503);}
+});
+app.patch('/api/workspaces/:id/patterns/:patternId',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.param('id');if(!await ownsWorkspace(c,u.id,wid))return c.json({error:'Workspace not found.'},404);
+ await ensureWorkspacePatternSchema(c.env.DB);
+ const b=await c.req.json<any>(),sets:string[]=[],values:any[]=[];
+ if(b.status!==undefined){if(!['suggested','confirmed','dismissed'].includes(String(b.status)))return c.json({error:'Invalid pattern status.'},400);sets.push('status=?');values.push(String(b.status));}
+ if(b.title!==undefined){const title=String(b.title||'').trim().slice(0,160);if(!title)return c.json({error:'Pattern title cannot be empty.'},400);sets.push('title=?');values.push(title);}
+ if(b.description!==undefined){sets.push('description=?');values.push(String(b.description||'').trim().slice(0,700));}
+ if(!sets.length)return c.json({error:'No changes supplied.'},400);
+ sets.push('updated_at=CURRENT_TIMESTAMP');values.push(c.req.param('patternId'),u.id,wid);
+ const r=await c.env.DB.prepare('UPDATE workspace_pattern_insights SET '+sets.join(',')+' WHERE id=? AND user_id=? AND workspace_id=?').bind(...values).run();
+ return r.meta.changes?c.json({ok:true}):c.json({error:'Workspace pattern not found.'},404);
+});
+app.delete('/api/workspaces/:id/patterns/:patternId',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
+ const wid=c.req.param('id');if(!await ownsWorkspace(c,u.id,wid))return c.json({error:'Workspace not found.'},404);
+ await ensureWorkspacePatternSchema(c.env.DB);
+ const r=await c.env.DB.prepare('DELETE FROM workspace_pattern_insights WHERE id=? AND user_id=? AND workspace_id=?').bind(c.req.param('patternId'),u.id,wid).run();
+ return r.meta.changes?c.json({ok:true}):c.json({error:'Workspace pattern not found.'},404);
+});
+
 app.get('/api/workspaces/:id/insights',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const wid=c.req.param('id');if(!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
