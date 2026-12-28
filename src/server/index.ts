@@ -1681,9 +1681,9 @@ app.post('/api/academics/plan',async(c)=>{const u=await requireUser(c);if(!u)ret
 /* ChatGPT context handoff. Export only the authenticated user's selected OS data. */
 app.get('/api/context/handoff',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
- const requested=(c.req.query('workspaceIds')||'').split(',').map((x:string)=>x.trim()).filter(Boolean).slice(0,100);
+ const hasWorkspaceSelection=c.req.query('workspaceIds')!==undefined;const requested=(c.req.query('workspaceIds')||'').split(',').map((x:string)=>x.trim()).filter(Boolean).slice(0,100);
  const allWorkspaces=await c.env.DB.prepare('SELECT id,name,description,color,icon,timezone,created_at,updated_at FROM workspaces WHERE user_id=? ORDER BY name').bind(u.id).all();
- const owned=(allWorkspaces.results||[]) as any[],ids=requested.length?requested.filter(id=>owned.some(w=>w.id===id)):owned.map(w=>w.id);
+ const owned=(allWorkspaces.results||[]) as any[],ids=hasWorkspaceSelection?requested.filter(id=>owned.some(w=>w.id===id)):owned.map(w=>w.id);
  if(requested.length&&ids.length!==requested.length)return c.json({error:'One or more selected workspaces could not be found.'},403);
  const inClause=ids.length?'('+ids.map(()=>'?').join(',')+')':'(NULL)',binds:any[]=[u.id,...ids];
  const rows=async(sql:string,values:any[]=binds)=>{try{const result=await c.env.DB.prepare(sql).bind(...values).all();return result.results||[];}catch{return [];}};
