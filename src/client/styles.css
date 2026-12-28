@@ -996,3 +996,12 @@ body{background:var(--os-paper)}
 .monthly-source-note{display:block;padding:8px 10px;background:var(--surface-soft,#f7f8f4);border-radius:8px;line-height:1.5}
 .monthly-plan-footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-top:15px;border-top:1px solid var(--line,#dfe4da)}
 @media(max-width:640px){.monthly-jotter-signals article,.monthly-plan-footer{align-items:stretch;flex-direction:column}.monthly-week-card{padding:12px}.monthly-task-suggestion{gap:8px}.monthly-task-fields .form-three{grid-template-columns:1fr 1fr}.monthly-planner-controls .primary-button{width:100%}}
+
+
+/* Monthly plan editing controls */
+.monthly-focus-block textarea{display:block;width:100%;margin-top:8px;background:rgba(255,255,255,.7);border-color:rgba(74,100,68,.18);font-size:16px;font-weight:600;line-height:1.45}
+.monthly-outcomes article textarea{width:100%;margin-top:7px;font-size:13px}
+.monthly-task-select{display:flex;flex-direction:column;align-items:center;gap:7px;flex:0 0 54px;padding-top:10px}
+.monthly-task-select input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent,#4A6444)}
+.monthly-task-select .text-button{font-size:11px;padding:2px}
+@media(max-width:640px){.monthly-task-select{flex-basis:38px}}
