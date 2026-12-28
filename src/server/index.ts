@@ -1579,7 +1579,7 @@ app.post('/api/context/suggestions',async(c)=>{
   const match=findMatch(item.title,pool.results||[]);
   if(match){item.match=match;item.selected=false;}
  }
- return c.json({suggestions,lifeMap:typeof lifeMap!=='undefined'?lifeMap:null,analysedEntries:stored.length,usedSavedContext:stored.length>0,analysisMode,analysisSummary,clarifyingQuestions,confirmedPatternsConsidered});
+ return c.json({suggestions,lifeMap:typeof lifeMap!=='undefined'?lifeMap:null,analysedEntries:stored.length,usedSavedContext:stored.length>0,analysisMode,analysisSummary,clarifyingQuestions,confirmedPatternsConsidered:confirmedPersonalPatterns});
 });
 app.post('/api/context/suggestions/implement',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);const b=await c.req.json<any>();const items=Array.isArray(b.suggestions)?b.suggestions.slice(0,50):[];
