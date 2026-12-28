@@ -576,6 +576,8 @@ async function ensureYearPlannerSchema(db:any){
  await db.prepare("CREATE TABLE IF NOT EXISTS planning_pattern_examples (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,task_title TEXT NOT NULL,task_details TEXT NOT NULL DEFAULT '',weekly_goal TEXT NOT NULL DEFAULT '',workspace_name TEXT NOT NULL DEFAULT '',source_note_title TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS planning_pattern_examples_user_idx ON planning_pattern_examples(user_id,created_at DESC)").run();
  await db.prepare("CREATE TABLE IF NOT EXISTS planning_pattern_preferences (user_id TEXT PRIMARY KEY REFERENCES user(id) ON DELETE CASCADE,enabled INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS personal_pattern_insights (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,pattern_type TEXT NOT NULL,title TEXT NOT NULL,description TEXT NOT NULL,evidence_json TEXT NOT NULL DEFAULT '[]',status TEXT NOT NULL DEFAULT 'suggested',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+ await db.prepare("CREATE INDEX IF NOT EXISTS personal_pattern_insights_user_idx ON personal_pattern_insights(user_id,status,updated_at DESC)").run();
 }
 async function ensureGoalTaskLinksSchema(db:any){
  await db.prepare("CREATE TABLE IF NOT EXISTS goal_task_links (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(goal_id,task_id))").run();
@@ -615,6 +617,52 @@ app.put('/api/year-planner/monthly-plan',async(c)=>{
  const content=JSON.stringify(plan);if(content.length>180000)return c.json({error:'This monthly plan is too large to save.'},413);
  await c.env.DB.prepare("INSERT INTO monthly_plans(id,user_id,year,month,plan_json,status) VALUES(?,?,?,?,?,'draft') ON CONFLICT(user_id,year,month) DO UPDATE SET plan_json=excluded.plan_json,status='draft',updated_at=CURRENT_TIMESTAMP").bind(crypto.randomUUID(),u.id,year,month,content).run();
  return c.json({ok:true,saved:true});
+});
+app.get('/api/personal-patterns',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ const {results}=await c.env.DB.prepare("SELECT id,pattern_type,title,description,evidence_json,status,created_at,updated_at FROM personal_pattern_insights WHERE user_id=? ORDER BY CASE status WHEN 'suggested' THEN 0 WHEN 'confirmed' THEN 1 ELSE 2 END,updated_at DESC LIMIT 100").bind(u.id).all();
+ return c.json({patterns:(results||[]).map((x:any)=>{let evidence:any[]=[];try{evidence=JSON.parse(String(x.evidence_json||'[]'))}catch{}return {...x,evidence}})});
+});
+app.post('/api/personal-patterns/analyse',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ if(!c.env.AI)return c.json({error:'Pattern analysis is unavailable right now.'},503);
+ const [notes,tasks,routines,logs,examples]=await Promise.all([
+  c.env.DB.prepare("SELECT n.id,n.title,n.body,n.updated_at,s.name AS section_name,w.name AS workspace_name FROM jotter_notes n LEFT JOIN jotter_sections s ON s.id=n.section_id LEFT JOIN workspaces w ON w.id=s.workspace_id WHERE n.user_id=? AND n.archived_at IS NULL ORDER BY n.updated_at DESC LIMIT 100").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,title,details,status,priority,planned_date,workspace_id,updated_at FROM tasks WHERE user_id=? ORDER BY updated_at DESC LIMIT 180").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,title,description,frequency,weekdays,active,workspace_id FROM routines WHERE user_id=? ORDER BY created_at DESC LIMIT 100").bind(u.id).all(),
+  c.env.DB.prepare("SELECT id,body,created_at FROM daylogs WHERE user_id=? ORDER BY created_at DESC LIMIT 60").bind(u.id).all(),
+  c.env.DB.prepare("SELECT task_title,task_details,weekly_goal,workspace_name,source_note_title,created_at FROM planning_pattern_examples WHERE user_id=? ORDER BY created_at DESC LIMIT 50").bind(u.id).all()
+ ]);
+ const compact={jotter:(notes.results||[]).map((x:any)=>({id:x.id,title:x.title,excerpt:String(x.body||'').slice(0,1100),updatedAt:x.updated_at,section:x.section_name,workspace:x.workspace_name})),tasks:(tasks.results||[]).map((x:any)=>({id:x.id,title:x.title,details:String(x.details||'').slice(0,500),status:x.status,priority:x.priority,plannedDate:x.planned_date,workspaceId:x.workspace_id,updatedAt:x.updated_at})),routines:(routines.results||[]).map((x:any)=>({id:x.id,title:x.title,description:x.description,frequency:x.frequency,active:x.active})),daylogs:(logs.results||[]).map((x:any)=>({id:x.id,excerpt:String(x.body||'').slice(0,900),createdAt:x.created_at})),approvedPlanningExamples:examples.results||[]};
+ try{
+  const result:any=await c.env.AI.run('@cf/zai-org/glm-4.7-flash',{messages:[
+   {role:'system',content:"You are the pattern analyst inside Personal OS. Identify only recurring themes or working patterns supported by the supplied records. Look across Jotter notes, tasks, routines, DayLogs and approved planning examples. Useful types: recurring_intention, preferred_work_style, repeated_activity, planning_friction, routine_pattern, interest_area. Require at least two separate records or clear repetition within a record. Do not infer personality, health, identity, motivation or sensitive attributes. Do not treat mentions as commitments. Distinguish observed facts from possible interpretations. Return at most 8 useful patterns. Each pattern must include type, short title, plain description, and evidence array with sourceType, sourceId, sourceTitle, excerpt. Every evidence item must refer to a supplied record ID and quote or paraphrase only its content. If evidence is weak, omit the pattern. Return JSON only: {patterns:[{type,title,description,evidence:[{sourceType,sourceId,sourceTitle,excerpt}]}]}."},
+   {role:'user',content:JSON.stringify(compact)}
+  ],temperature:0.15,max_tokens:2800,response_format:{type:'json_object'},chat_template_kwargs:{enable_thinking:false,clear_thinking:true}});
+  const parsed=parseAIJson(result),existing=await c.env.DB.prepare("SELECT title FROM personal_pattern_insights WHERE user_id=? AND status IN ('confirmed','dismissed')").bind(u.id).all(),protectedTitles=new Set((existing.results||[]).map((x:any)=>String(x.title).toLowerCase()));
+  const sourceIds=new Set([...(notes.results||[]).map((x:any)=>String(x.id)),...(logs.results||[]).map((x:any)=>String(x.id)),...(tasks.results||[]).map((x:any)=>String(x.id))]);
+  const patterns=(Array.isArray(parsed.patterns)?parsed.patterns:[]).slice(0,8).map((p:any)=>({type:String(p.type||'recurring_intention').slice(0,50),title:String(p.title||'').trim().slice(0,160),description:String(p.description||'').trim().slice(0,700),evidence:(Array.isArray(p.evidence)?p.evidence:[]).filter((e:any)=>sourceIds.has(String(e.sourceId))).slice(0,6).map((e:any)=>({sourceType:String(e.sourceType||'record').slice(0,40),sourceId:String(e.sourceId),sourceTitle:String(e.sourceTitle||'').slice(0,160),excerpt:String(e.excerpt||'').slice(0,350)}))})).filter((p:any)=>p.title&&p.description&&p.evidence.length>=2&&!protectedTitles.has(p.title.toLowerCase()));
+  const statements=patterns.map((p:any)=>c.env.DB.prepare("INSERT INTO personal_pattern_insights(id,user_id,pattern_type,title,description,evidence_json,status) VALUES(?,?,?,?,?,?,'suggested')").bind(crypto.randomUUID(),u.id,p.type,p.title,p.description,JSON.stringify(p.evidence)));
+  if(statements.length)await c.env.DB.batch(statements);
+  const {results:all}=await c.env.DB.prepare("SELECT id,pattern_type,title,description,evidence_json,status,created_at,updated_at FROM personal_pattern_insights WHERE user_id=? ORDER BY updated_at DESC LIMIT 100").bind(u.id).all();
+  return c.json({created:patterns.length,patterns:(all||[]).map((x:any)=>{let evidence:any[]=[];try{evidence=JSON.parse(String(x.evidence_json||'[]'))}catch{}return {...x,evidence}})});
+ }catch(e:any){return c.json({error:'Could not analyse your records. '+String(e?.message||'Please try again.')},503);}
+});
+app.patch('/api/personal-patterns/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ const b=await c.req.json<any>(),sets:string[]=[],values:any[]=[];
+ if(b.status!==undefined){if(!['suggested','confirmed','dismissed'].includes(String(b.status)))return c.json({error:'Invalid pattern status.'},400);sets.push('status=?');values.push(String(b.status));}
+ if(b.title!==undefined){const title=String(b.title||'').trim().slice(0,160);if(!title)return c.json({error:'Pattern title cannot be empty.'},400);sets.push('title=?');values.push(title);}
+ if(b.description!==undefined){sets.push('description=?');values.push(String(b.description||'').trim().slice(0,700));}
+ if(!sets.length)return c.json({error:'No changes supplied.'},400);
+ sets.push('updated_at=CURRENT_TIMESTAMP');values.push(c.req.param('id'),u.id);
+ const r=await c.env.DB.prepare('UPDATE personal_pattern_insights SET '+sets.join(',')+' WHERE id=? AND user_id=?').bind(...values).run();
+ return r.meta.changes?c.json({ok:true}):c.json({error:'Pattern not found.'},404);
+});
+app.delete('/api/personal-patterns/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ const r=await c.env.DB.prepare('DELETE FROM personal_pattern_insights WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();
+ return r.meta.changes?c.json({ok:true}):c.json({error:'Pattern not found.'},404);
 });
 app.get('/api/year-planner/planning-patterns',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
