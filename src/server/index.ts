@@ -705,7 +705,7 @@ app.post('/api/year-planner/monthly-plan',async(c)=>{
  const first=new Date(Date.UTC(year,month-1,1,12)),last=new Date(Date.UTC(year,month,0,12)),offset=(first.getUTCDay()+6)%7,weekWindows:any[]=[];
  let cursor=new Date(first);cursor.setUTCDate(cursor.getUTCDate()-offset);
  while(cursor<=last&&weekWindows.length<6){const start=new Date(cursor),end=new Date(cursor);end.setUTCDate(end.getUTCDate()+6);const clippedStart=start<first?first:start,clippedEnd=end>last?last:end;weekWindows.push({week:weekWindows.length+1,start:clippedStart.toISOString().slice(0,10),end:clippedEnd.toISOString().slice(0,10)});cursor.setUTCDate(cursor.getUTCDate()+7);}
- const [goals,notes,plan,existing,workspaces,patterns]=await Promise.all([
+ const [goals,notes,plan,existing,workspaces,patterns,confirmedPatterns]=await Promise.all([
   c.env.DB.prepare("SELECT id,workspace_id,title,description,success_measure,target_date,plan_quarter,life_area,review_cadence FROM goals WHERE user_id=? AND plan_year=? AND plan_quarter=? AND status='active' ORDER BY target_date,title").bind(u.id,year,quarter).all(),
   c.env.DB.prepare("SELECT n.id,n.title,n.body,n.updated_at,s.name AS section_name,s.workspace_id FROM jotter_notes n LEFT JOIN jotter_sections s ON s.id=n.section_id WHERE n.user_id=? AND n.archived_at IS NULL ORDER BY n.updated_at DESC LIMIT 120").bind(u.id).all(),
   c.env.DB.prepare('SELECT vision,annual_theme,focus_areas FROM year_plans WHERE user_id=? AND year=?').bind(u.id,year).first<any>(),
