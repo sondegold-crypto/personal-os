@@ -575,6 +575,7 @@ async function ensureYearPlannerSchema(db:any){
  await db.prepare("CREATE TABLE IF NOT EXISTS monthly_plans (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,year INTEGER NOT NULL,month INTEGER NOT NULL,plan_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,year,month))").run();
  await db.prepare("CREATE TABLE IF NOT EXISTS planning_pattern_examples (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,task_title TEXT NOT NULL,task_details TEXT NOT NULL DEFAULT '',weekly_goal TEXT NOT NULL DEFAULT '',workspace_name TEXT NOT NULL DEFAULT '',source_note_title TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS planning_pattern_examples_user_idx ON planning_pattern_examples(user_id,created_at DESC)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS planning_pattern_preferences (user_id TEXT PRIMARY KEY REFERENCES user(id) ON DELETE CASCADE,enabled INTEGER NOT NULL DEFAULT 1,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
 }
 async function ensureGoalTaskLinksSchema(db:any){
  await db.prepare("CREATE TABLE IF NOT EXISTS goal_task_links (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(goal_id,task_id))").run();
@@ -615,6 +616,25 @@ app.put('/api/year-planner/monthly-plan',async(c)=>{
  await c.env.DB.prepare("INSERT INTO monthly_plans(id,user_id,year,month,plan_json,status) VALUES(?,?,?,?,?,'draft') ON CONFLICT(user_id,year,month) DO UPDATE SET plan_json=excluded.plan_json,status='draft',updated_at=CURRENT_TIMESTAMP").bind(crypto.randomUUID(),u.id,year,month,content).run();
  return c.json({ok:true,saved:true});
 });
+app.get('/api/year-planner/planning-patterns',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ const [preference,examples]=await Promise.all([
+  c.env.DB.prepare('SELECT enabled FROM planning_pattern_preferences WHERE user_id=?').bind(u.id).first<any>(),
+  c.env.DB.prepare('SELECT id,task_title,task_details,weekly_goal,workspace_name,source_note_title,created_at FROM planning_pattern_examples WHERE user_id=? ORDER BY created_at DESC LIMIT 120').bind(u.id).all()
+ ]);
+ return c.json({enabled:preference?Number(preference.enabled)!==0:true,examples:examples.results||[]});
+});
+app.patch('/api/year-planner/planning-patterns',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ const b=await c.req.json<any>();if(typeof b.enabled!=='boolean')return c.json({error:'Choose whether planning history should be used.'},400);
+ await c.env.DB.prepare('INSERT INTO planning_pattern_preferences(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,updated_at=CURRENT_TIMESTAMP').bind(u.id,b.enabled?1:0).run();
+ return c.json({ok:true,enabled:b.enabled});
+});
+app.delete('/api/year-planner/planning-patterns/:id',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ const result=await c.env.DB.prepare('DELETE FROM planning_pattern_examples WHERE id=? AND user_id=?').bind(c.req.param('id'),u.id).run();
+ return result.meta.changes?c.json({ok:true}):c.json({error:'Planning example not found.'},404);
+});
 app.post('/api/year-planner/planning-patterns',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  await ensureYearPlannerSchema(c.env.DB);
@@ -643,7 +663,7 @@ app.post('/api/year-planner/monthly-plan',async(c)=>{
   c.env.DB.prepare('SELECT vision,annual_theme,focus_areas FROM year_plans WHERE user_id=? AND year=?').bind(u.id,year).first<any>(),
   c.env.DB.prepare("SELECT title,planned_date,status FROM tasks WHERE user_id=? AND planned_date>=? AND planned_date<=? AND status NOT IN ('completed','cancelled')").bind(u.id,monthStart,monthEnd).all(),
   c.env.DB.prepare('SELECT id,name FROM workspaces WHERE user_id=? ORDER BY name').bind(u.id).all(),
-  c.env.DB.prepare('SELECT task_title,task_details,weekly_goal,workspace_name,source_note_title,created_at FROM planning_pattern_examples WHERE user_id=? ORDER BY created_at DESC LIMIT 40').bind(u.id).all()
+  c.env.DB.prepare('SELECT e.task_title,e.task_details,e.weekly_goal,e.workspace_name,e.source_note_title,e.created_at FROM planning_pattern_examples e LEFT JOIN planning_pattern_preferences p ON p.user_id=e.user_id WHERE e.user_id=? AND COALESCE(p.enabled,1)=1 ORDER BY e.created_at DESC LIMIT 40').bind(u.id).all()
  ]);
  const noteRows=(notes.results||[]) as any[],goalRows=(goals.results||[]) as any[],workspaceRows=(workspaces.results||[]) as any[];
  const noteContext=noteRows.map(n=>({id:n.id,title:n.title,section:n.section_name||'Personal',workspaceId:n.workspace_id||null,updatedAt:n.updated_at,body:String(n.body||'').slice(0,1600)}));
