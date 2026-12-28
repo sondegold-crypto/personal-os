@@ -1482,6 +1482,7 @@ app.post('/api/context/suggestions',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
  const b=await c.req.json<any>();const input=String(b.body||'').trim();const wid=b.workspaceId||null;
  if(wid&&!await ownsWorkspace(c,u.id,wid))return c.json({error:'Invalid workspace.'},400);
+ await ensureYearPlannerSchema(c.env.DB);
  const {results:stored}=await (wid
   ?c.env.DB.prepare("SELECT ce.title,ce.body,ce.workspace_id,w.name AS workspace_name FROM context_entries ce LEFT JOIN workspaces w ON w.id=ce.workspace_id WHERE ce.user_id=? AND (ce.workspace_id IS NULL OR ce.workspace_id=?) ORDER BY ce.updated_at DESC").bind(u.id,wid).all()
   :c.env.DB.prepare("SELECT ce.title,ce.body,ce.workspace_id,w.name AS workspace_name FROM context_entries ce LEFT JOIN workspaces w ON w.id=ce.workspace_id WHERE ce.user_id=? ORDER BY ce.updated_at DESC").bind(u.id).all());
@@ -1497,16 +1498,19 @@ app.post('/api/context/suggestions',async(c)=>{
  let clarifyingQuestions:string[]=[],lifeMap:any=null;
  if(!c.env.AI)return c.json({error:'AI context analysis is not available in this deployment. No sentence-based fallback will create tasks.'},503);
  try{
-   const [allWorkspaces,existingContexts]=await Promise.all([
+   const [allWorkspaces,existingContexts,confirmedPatternRows]=await Promise.all([
     c.env.DB.prepare("SELECT name,description FROM workspaces WHERE user_id=? ORDER BY name").bind(u.id).all(),
-    c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? AND title<>'Life setup master context' ORDER BY updated_at DESC LIMIT 30").bind(u.id).all()
+    c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? AND title<>'Life setup master context' ORDER BY updated_at DESC LIMIT 30").bind(u.id).all(),
+    c.env.DB.prepare("SELECT pattern_type,title,description FROM personal_pattern_insights WHERE user_id=? AND status='confirmed' ORDER BY updated_at DESC LIMIT 20").bind(u.id).all()
    ]);
+   const confirmedPersonalPatterns=(confirmedPatternRows.results||[]).map((x:any)=>({type:x.pattern_type,title:x.title,description:x.description}));
    const existingSnapshot={
     workspaces:(allWorkspaces.results||[]).map((x:any)=>({name:x.name,description:x.description})),
     context:(existingContexts.results||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,600),scope:x.workspace_id?'workspace':'personal'})),
     tasks:(existingTasks.results||[]).slice(0,160).map((x:any)=>({title:x.title,status:x.status,plannedDate:x.planned_date,hardDeadline:x.hard_deadline,workspaceId:x.workspace_id})),
     routines:(existingRoutines.results||[]).slice(0,100).map((x:any)=>({title:x.title,frequency:x.frequency,scheduledTime:x.scheduled_time,workspaceId:x.workspace_id})),
-    projects:(existingProjects.results||[]).slice(0,80).map((x:any)=>({title:x.title,status:x.status,targetDate:x.target_date,workspaceId:x.workspace_id}))
+    projects:(existingProjects.results||[]).slice(0,80).map((x:any)=>({title:x.title,status:x.status,targetDate:x.target_date,workspaceId:x.workspace_id})),
+    confirmedPersonalPatterns
    };
    const systemPrompt=[
     'You are the planning and context-intelligence engine inside a personal productivity system. Your job is to build a coherent operating plan from the whole source, not extract isolated keywords.',
@@ -1519,6 +1523,7 @@ app.post('/api/context/suggestions',async(c)=>{
     'Create routines only for clearly recurring activities. If recurrence is clear but weekdays are not, do not fabricate weekdays. Ask a clarifying question and omit the routine until the user confirms its schedule.',
     'Distinguish fixed commitments from flexible work. Do not propose moving fixed commitments. Do not assume a task is complete from a future plan or a stated intention.',
     'Compare every proposal against existing workspaces, context, tasks, routines and projects. Match equivalent items even when wording differs. Prefer updating or linking conceptually to an existing item over proposing a duplicate. If an existing item may be related but the match is uncertain, ask a question.',
+    'Use confirmed personal patterns as secondary context when they clearly relate to the supplied life context or selected workspace. They describe recurring interests or working preferences, not commitments. Never create a task, routine or project solely because a pattern exists. Current explicit context takes priority. Ignore patterns that do not fit the selected workspace.',
     'Use the existing workspace names when they fit. Existing workspace list is authoritative. Use an empty workspaceKey only when no existing workspace fits. Do not invent a new workspace name.',
     'For each proposal include exact source evidence, a concise reason, confidence and any assumption. Keep dates YYYY-MM-DD in Africa/Lagos time. Weekdays use Monday=0 through Sunday=6.',
     'Return only valid JSON, no markdown and no explanation outside JSON.',
