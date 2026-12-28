@@ -572,6 +572,7 @@ async function ensureYearPlannerSchema(db:any){
  await db.prepare("CREATE INDEX IF NOT EXISTS planning_review_messages_idx ON planning_review_messages(user_id,review_id,created_at)").run();
  await db.prepare("CREATE TABLE IF NOT EXISTS goal_progress_logs (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,current_value REAL NOT NULL,note TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
  await db.prepare("CREATE INDEX IF NOT EXISTS goal_progress_logs_goal_idx ON goal_progress_logs(user_id,goal_id,created_at DESC)").run();
+ await db.prepare("CREATE TABLE IF NOT EXISTS monthly_plans (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,year INTEGER NOT NULL,month INTEGER NOT NULL,plan_json TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft',created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,year,month))").run();
 }
 async function ensureGoalTaskLinksSchema(db:any){
  await db.prepare("CREATE TABLE IF NOT EXISTS goal_task_links (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,goal_id TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(goal_id,task_id))").run();
@@ -599,6 +600,18 @@ app.get('/api/year-planner',async(c)=>{
   c.env.DB.prepare('SELECT body FROM context_entries WHERE user_id=? AND workspace_id IS NULL AND title=\'Structured life map\' ORDER BY updated_at DESC LIMIT 1').bind(u.id).first<any>()
  ]);
  return c.json({year,plan:plan||null,goals:goals.results||[],areas:workspaces.results||[],reviews:reviews.results||[],progressLogs:progressLogs.results||[],lifeMap:(()=>{try{return lifeMapEntry?.body?JSON.parse(lifeMapEntry.body):null;}catch{return null;}})()});
+});
+app.get('/api/year-planner/monthly-plan',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ const year=Number(c.req.query('year')),month=Number(c.req.query('month'));if(!Number.isInteger(year)||!Number.isInteger(month)||month<1||month>12)return c.json({error:'Choose a valid month.'},400);
+ const row=await c.env.DB.prepare('SELECT plan_json,status,updated_at FROM monthly_plans WHERE user_id=? AND year=? AND month=?').bind(u.id,year,month).first<any>();let plan=null;try{plan=row?.plan_json?JSON.parse(row.plan_json):null;}catch{plan=null;}return c.json({plan,status:row?.status||null,updatedAt:row?.updated_at||null});
+});
+app.put('/api/year-planner/monthly-plan',async(c)=>{
+ const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);await ensureYearPlannerSchema(c.env.DB);
+ const b=await c.req.json<any>(),year=Number(b.year),month=Number(b.month),plan=b.plan;if(!Number.isInteger(year)||year<2000||year>2100||!Number.isInteger(month)||month<1||month>12||!plan||typeof plan!=='object')return c.json({error:'A valid monthly plan is required.'},400);
+ const content=JSON.stringify(plan);if(content.length>180000)return c.json({error:'This monthly plan is too large to save.'},413);
+ await c.env.DB.prepare("INSERT INTO monthly_plans(id,user_id,year,month,plan_json,status) VALUES(?,?,?,?,?,'draft') ON CONFLICT(user_id,year,month) DO UPDATE SET plan_json=excluded.plan_json,status='draft',updated_at=CURRENT_TIMESTAMP").bind(crypto.randomUUID(),u.id,year,month,content).run();
+ return c.json({ok:true,saved:true});
 });
 app.post('/api/year-planner/monthly-plan',async(c)=>{
  const u=await requireUser(c);if(!u)return c.json({error:'Unauthorized'},401);
