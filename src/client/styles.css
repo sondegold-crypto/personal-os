@@ -945,3 +945,20 @@ body{background:var(--os-paper)}
 @media(max-width:600px){.area-module-picker{grid-template-columns:1fr 1fr}.workspace-area-module-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.workspace-area-module{padding:13px;min-height:132px}}
 
 .workspace-area-context{margin:18px 0;padding:16px 18px;border:1px solid #dfe5d8;border-left:4px solid #78916b;border-radius:14px;background:#f6f7ef}.workspace-area-context p{margin:8px 0 0;line-height:1.65;white-space:pre-wrap;color:#515b4c}.area-module-picker{border:1px solid var(--line,#e7e2d8);border-radius:14px;padding:14px;margin:4px 0 8px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.area-module-picker legend{font-weight:700;padding:0 6px}.area-module-picker>p{grid-column:1/-1;margin:0 0 2px}.area-module-choice{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink,#30352d)}.area-module-choice input{accent-color:#4A6444;width:16px;height:16px}@media(max-width:600px){.area-module-picker{grid-template-columns:1fr 1fr}}
+
+
+/* Bulk selection and calendar quick-add */
+.bulk-select-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bulk-action-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;margin:12px 0;border:1px solid var(--line,#d9dfd4);border-radius:12px;background:var(--surface-soft,#f7f8f4)}
+.bulk-action-bar strong{margin-right:auto}
+.bulk-action-bar select{min-width:150px;max-width:220px}
+.selectable-item-row{display:flex;align-items:flex-start;gap:12px;padding:7px 0;border-top:1px solid var(--line,#e6e9e2)}
+.selectable-item-row>input[type=checkbox],.routine-select-label input{width:17px;height:17px;flex:0 0 auto;margin-top:16px;accent-color:var(--accent,#4A6444)}
+.selectable-item-content{min-width:0;flex:1}
+.routine-bulk-select{justify-content:flex-end;margin:0 0 10px}
+.routine-select-label{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted,#687365);font-weight:500}
+.routine-select-label input{margin:0}
+.calendar-day-actions{display:flex;align-items:center;justify-content:space-between;gap:5px}
+.calendar-add-day{display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;border:1px solid var(--line,#d9dfd4);border-radius:7px;background:var(--surface,#fff);color:var(--accent,#4A6444);cursor:pointer}
+.calendar-add-day:hover{background:var(--surface-soft,#f2f5ee)}
+@media(max-width:640px){.bulk-action-bar{align-items:stretch}.bulk-action-bar select,.bulk-action-bar .primary-button{width:100%;max-width:none}.selectable-item-row{gap:8px}.bulk-select-controls{gap:8px}}
