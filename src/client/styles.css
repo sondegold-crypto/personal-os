@@ -962,3 +962,37 @@ body{background:var(--os-paper)}
 .calendar-add-day{display:inline-flex;align-items:center;justify-content:center;width:23px;height:23px;border:1px solid var(--line,#d9dfd4);border-radius:7px;background:var(--surface,#fff);color:var(--accent,#4A6444);cursor:pointer}
 .calendar-add-day:hover{background:var(--surface-soft,#f2f5ee)}
 @media(max-width:640px){.bulk-action-bar{align-items:stretch}.bulk-action-bar select,.bulk-action-bar .primary-button{width:100%;max-width:none}.selectable-item-row{gap:8px}.bulk-select-controls{gap:8px}}
+
+
+/* Monthly planning from quarterly goals and Jotter */
+.monthly-planner-panel{margin-top:22px}
+.monthly-planner-controls{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:16px 0}
+.monthly-planner-controls label{display:grid;gap:6px;min-width:190px;font-size:13px;font-weight:600}
+.monthly-planner-empty{display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;padding:34px 16px;border:1px dashed var(--line,#d9dfd4);border-radius:14px;background:var(--surface-soft,#f7f8f4)}
+.monthly-planner-empty svg{color:var(--accent,#4A6444)}
+.monthly-plan-notice{padding:10px 12px;border-radius:10px;background:var(--surface-soft,#f5f6f1);color:var(--text,#374238);font-size:13px}
+.monthly-focus-block{padding:18px 20px;border-radius:14px;background:linear-gradient(125deg,#edf2e9,#f8f1e4);margin:12px 0 18px}
+.monthly-focus-block h3{font-size:20px;margin:7px 0 0;line-height:1.35}
+.monthly-outcomes{margin:16px 0}
+.monthly-outcomes h3,.monthly-jotter-signals h3{font-size:16px;margin:0 0 10px}
+.monthly-outcomes article{padding:12px 0;border-bottom:1px solid var(--line,#e4e8e0)}
+.monthly-outcomes article p{margin:5px 0;font-size:13px;color:var(--muted,#687365)}
+.monthly-outcomes article small{font-size:11px;color:var(--accent,#4A6444)}
+.monthly-jotter-signals{margin:18px 0;padding:15px;border:1px solid var(--line,#dfe4da);border-radius:13px}
+.monthly-jotter-signals article{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px 0;border-top:1px solid var(--line,#e6e9e2)}
+.monthly-jotter-signals article p{margin:5px 0;font-size:13px;color:var(--muted,#687365)}
+.monthly-jotter-signals article small,.monthly-source-note{font-size:11px;color:var(--muted,#687365)}
+.monthly-week-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 10px;padding:12px 0;border-bottom:1px solid var(--line,#dfe4da)}
+.monthly-week-toolbar>div:first-child{display:grid;gap:3px}
+.monthly-week-card{margin:14px 0;padding:16px;border:1px solid var(--line,#dfe4da);border-radius:14px;background:var(--surface,#fff)}
+.monthly-week-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.monthly-week-head h3{margin:5px 0 10px;font-size:17px}
+.monthly-week-card>textarea{width:100%;margin-bottom:8px}
+.monthly-task-suggestion{display:flex;align-items:flex-start;gap:12px;padding:14px 0;border-top:1px solid var(--line,#e6e9e2)}
+.monthly-task-suggestion>input[type=checkbox]{width:18px;height:18px;flex:0 0 auto;margin-top:12px;accent-color:var(--accent,#4A6444)}
+.monthly-task-fields{flex:1;min-width:0;display:grid;gap:9px}
+.monthly-task-fields label{display:grid;gap:5px;font-size:12px;font-weight:600}
+.monthly-task-fields input,.monthly-task-fields textarea,.monthly-task-fields select{width:100%}
+.monthly-source-note{display:block;padding:8px 10px;background:var(--surface-soft,#f7f8f4);border-radius:8px;line-height:1.5}
+.monthly-plan-footer{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding-top:15px;border-top:1px solid var(--line,#dfe4da)}
+@media(max-width:640px){.monthly-jotter-signals article,.monthly-plan-footer{align-items:stretch;flex-direction:column}.monthly-week-card{padding:12px}.monthly-task-suggestion{gap:8px}.monthly-task-fields .form-three{grid-template-columns:1fr 1fr}.monthly-planner-controls .primary-button{width:100%}}
