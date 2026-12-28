@@ -1488,7 +1488,7 @@ app.post('/api/context/suggestions',async(c)=>{
   :c.env.DB.prepare("SELECT ce.title,ce.body,ce.workspace_id,w.name AS workspace_name FROM context_entries ce LEFT JOIN workspaces w ON w.id=ce.workspace_id WHERE ce.user_id=? ORDER BY ce.updated_at DESC").bind(u.id).all());
  const source=[...stored.map((x:any)=>[(x.workspace_name?'['+String(x.workspace_name)+' workspace context]':'[Personal context]'),String(x.title||''),String(x.body||'')].filter(Boolean).join(': ')),input].filter(Boolean).join('\n\n');
  if(!source.trim())return c.json({error:'Save some context or add text before asking Personal OS to find routines and actions.'},400);
- const suggestions:any[]=[];
+ const suggestions:any[]=[];let confirmedPersonalPatterns:any[]=[];
  const [existingTasks,existingRoutines,existingProjects]=await Promise.all([
   c.env.DB.prepare("SELECT id,title,status,planned_date,hard_deadline,workspace_id FROM tasks WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
   c.env.DB.prepare("SELECT id,title,active,frequency,scheduled_time,workspace_id FROM routines WHERE user_id=?"+(wid?" AND (workspace_id=? OR workspace_id IS NULL)":"")).bind(...(wid?[u.id,wid]:[u.id])).all(),
@@ -1503,7 +1503,7 @@ app.post('/api/context/suggestions',async(c)=>{
     c.env.DB.prepare("SELECT title,body,workspace_id FROM context_entries WHERE user_id=? AND title<>'Life setup master context' ORDER BY updated_at DESC LIMIT 30").bind(u.id).all(),
     c.env.DB.prepare("SELECT pattern_type,title,description FROM personal_pattern_insights WHERE user_id=? AND status='confirmed' ORDER BY updated_at DESC LIMIT 20").bind(u.id).all()
    ]);
-   const confirmedPersonalPatterns=(confirmedPatternRows.results||[]).map((x:any)=>({type:x.pattern_type,title:x.title,description:x.description}));
+   confirmedPersonalPatterns=(confirmedPatternRows.results||[]).map((x:any)=>({type:x.pattern_type,title:x.title,description:x.description}));
    const existingSnapshot={
     workspaces:(allWorkspaces.results||[]).map((x:any)=>({name:x.name,description:x.description})),
     context:(existingContexts.results||[]).map((x:any)=>({title:x.title,body:String(x.body||'').slice(0,600),scope:x.workspace_id?'workspace':'personal'})),
